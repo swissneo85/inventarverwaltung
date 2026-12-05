@@ -1,6 +1,6 @@
 # Plan: MCP-Server für die Inventarverwaltung
 
-Stand: 5. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Gebaut sind Schritte 1 bis 3 (gemergt) und Schritt 4 (Branch `feature/mcp-grundgeruest`, siehe Abschnitt 6).
+Stand: 5. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Gebaut sind Schritte 1 bis 3 (gemergt), Schritt 4 (Branch `feature/mcp-grundgeruest`) und Schritt 6 (Branch `feature/mcp-lesen`), siehe Abschnitt 6.
 
 Adressen in diesem Dokument:
 - `APP_URL`: die bestehende Webseite (`inventar.<Domain>`)
@@ -353,6 +353,17 @@ Umgesetzt, noch nicht gemergt:
 - **Abweichung vom Plan:** Die Passport-Schlüssel stehen nicht in der Compose-Datei. `start.sh` erzeugt sie beim ersten Start in `storage/` (Volume auf der VM) mit Rechten 600. Gehen sie verloren, muss der Konnektor neu verbunden werden.
 - Neue Einstellungen in der Compose-Datei auf der VM: `MCP_URL=https://inventar-mcp.<Domain>` und `SESSION_SECURE_COOKIE=true`.
 - Tests: Hosts getrennt, 401 mit `WWW-Authenticate`, Metadaten (`resource` = `MCP_URL/mcp`), DCR, Login-Seite (Protokoll, Sperre, deaktiviert), deaktivierter Benutzer mit Token, und der ganze Ablauf DCR → Login → Freigabe → Token mit PKCE → Werkzeugaufruf → Refresh mit Rotation.
+
+### Stand Schritt 6 (`feature/mcp-lesen`, baut auf Schritt 4 auf)
+
+Umgesetzt, noch nicht gemergt:
+- 11 lesende Werkzeuge, alle mit `readOnlyHint`, `idempotentHint`, `openWorldHint: false`: `gegenstaende-suchen`, `gegenstand-anzeigen`, `dokumente-anzeigen`, `ausgeliehene-anzeigen`, `inbox-anzeigen`, `boxen-auflisten`, `box-anzeigen`, `raeume-auflisten`, `raum-anzeigen`, `kategorien-auflisten`, `personen-auflisten`.
+- `IdResolver`: Boxen, Räume, Kategorien und Personen auch über den Namen (zuerst genau, dann als Teil des Namens). Mehrdeutig → Fehler mit bis zu 10 Kandidaten. Gegenstände nur über Kennung; unsichtbare (Kategorie-Rechte) gelten als nicht gefunden.
+- Gemeinsame Basisklasse `InventarTool` (fachliche Fehler als Text an Claude) und `Mcp/Support/Darstellung` (kompakte Zeilen, Kaufpreis nur mit `canViewKaufpreis()`).
+- `SearchItems` nimmt zusätzlich `page` (für die MCP-Seiten); die API verhält sich gleich.
+- Kategorie-Filter in der Suche schliesst Unterkategorien ein. `kategorien-auflisten` zeigt einem `viewer` nur erlaubte Kategorien. `ausgeliehene-anzeigen` beachtet anders als `GET /api/loans` die Kategorie-Rechte.
+- Die Textsuche ist die der App: ein Begriff, kein UND über mehrere Wörter.
+- Tests: pro Werkzeug Normalfall, Validierung, nicht gefunden/mehrdeutig, Kategorie-Rechte, Kaufpreis, Annotationen, Werkzeugliste über HTTP.
 
 ### Block «Familien-Webseite» (nach Schritt 3, vor Schritt 4)
 

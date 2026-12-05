@@ -11,22 +11,22 @@ use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Attributes\Title;
-use Laravel\Mcp\Server\Tool;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('raeume-auflisten')]
 #[Title('Räume auflisten')]
-#[Description('Listet alle Räume mit Anzahl Boxen und Gegenständen. Die Zahl der Gegenstände schliesst Gegenstände in den Boxen des Raums und Zubehör ein (nur aktive).')]
+#[Description('Listet alle Räume mit Anzahl Boxen und Gegenständen. Die Zahl der Gegenstände schliesst Gegenstände in den Boxen des Raums und Zubehör ein (nur aktive). Details zu einem Raum: raum-anzeigen.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
-class RaeumeAuflisten extends Tool
+class RaeumeAuflisten extends InventarTool
 {
-    public function handle(Request $request, SearchItems $search): Response|ResponseFactory
+    protected function ausfuehren(Request $request): Response|ResponseFactory
     {
-        $user = $request->user();
+        $user = $this->benutzer($request);
+        $search = app(SearchItems::class);
         $rooms = Room::withCount('boxes')->ordered()->get();
 
         if ($rooms->isEmpty()) {
@@ -46,8 +46,7 @@ class RaeumeAuflisten extends Tool
             $daten,
         );
 
-        return Response::make(Response::text(implode("\n", $zeilen)))
-            ->withStructuredContent(['raeume' => $daten]);
+        return $this->antwort(implode("\n", $zeilen), ['raeume' => $daten]);
     }
 
     public function schema(JsonSchema $schema): array

@@ -18,7 +18,7 @@ use Illuminate\Database\Eloquent\Builder;
  *   status (Liste, «alle» = kein Filter; fehlt er: nur «aktiv»), room_id, box_id,
  *   category_ids | category_id, person_ids, search (Text oder I42/B10/R3),
  *   parent_item_id, in_inbox, no_category, no_photo, warranty_expiring, show_accessories,
- *   per_page.
+ *   per_page, page (fehlt er, gilt ?page= der Anfrage).
  * Nur für die MCP-Werkzeuge (nicht über die API erreichbar): Parameter $roomIncludesContents
  * (Raum schliesst Gegenstände in seinen Boxen und deren Zubehör ein).
  */
@@ -56,7 +56,12 @@ class SearchItems
 
         $this->hideAccessories($query, $filters, $isDisplayIdSearch, $roomIncludesContents);
 
-        return $query->orderBy('name')->paginate(array_key_exists('per_page', $filters) ? $filters['per_page'] : 50);
+        return $query->orderBy('name')->paginate(
+            array_key_exists('per_page', $filters) ? $filters['per_page'] : 50,
+            ['*'],
+            'page',
+            isset($filters['page']) ? (int) $filters['page'] : null,
+        );
     }
 
     /**
