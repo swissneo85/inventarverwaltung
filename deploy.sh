@@ -53,8 +53,24 @@ status() {
   say "Zustand auf $HOST"
   ssh "$HOST" "cd $DIR && docker compose ps
     echo
-    docker image inspect ghcr.io/swissneo85/inventarverwaltung:hostinger --format 'Image gebaut: {{.Created}}'
+    docker image inspect \$(docker inspect $CONTAINER --format '{{.Image}}') --format 'Image gebaut: {{.Created}}'
     echo -n 'HTTP-Status: '; curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/"
+
+  # Commit, aus dem das laufende Image gebaut wurde (Label von docker/metadata-action)
+  local rev
+  rev="$(ssh "$HOST" "docker image inspect \$(docker inspect $CONTAINER --format '{{.Image}}') \
+    --format '{{index .Config.Labels \"org.opencontainers.image.revision\"}}'" 2>/dev/null || true)"
+  if [[ -z "$rev" ]]; then
+    echo "Image-Commit: unbekannt (kein Label)"
+  else
+    echo "Image-Commit: $(git log -1 --format='%h %s' "$rev" 2>/dev/null || echo "${rev:0:7} (lokal nicht bekannt, git fetch?)")"
+    git fetch -q origin main 2>/dev/null || true
+    if [[ "$rev" == "$(git rev-parse origin/main 2>/dev/null)" ]]; then
+      echo "Stand: entspricht origin/main"
+    else
+      echo "Stand: WEICHT von origin/main ab ($(git rev-parse --short origin/main 2>/dev/null))"
+    fi
+  fi
 }
 
 if [[ "$MODE" == "status" ]]; then status; exit 0; fi
