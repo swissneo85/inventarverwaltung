@@ -1,8 +1,14 @@
 # Plan: MCP-Server für die Inventarverwaltung
 
-Stand: 5. Dezember 2026. Das ist nur ein Plan, gebaut ist noch nichts.
+Stand: 5. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Gebaut ist noch nichts.
 
-Ziel: Ein MCP-Server unter `APP_URL/mcp`, den Peter in claude.ai als eigenen Konnektor einbindet. Claude kann darüber Gegenstände, Boxen, Räume und Kategorien verwalten, Fotos ansehen und die Inbox abarbeiten. Der Server handelt im Namen des angemeldeten Benutzers und mit dessen Rechten.
+Adressen in diesem Dokument:
+- `APP_URL`: die bestehende Webseite (`inventar.<Domain>`)
+- `MCP_URL`: die neue, zweite Subdomain nur für MCP und OAuth (`inventar-mcp.<Domain>`)
+
+Die echte Domain steht absichtlich nicht hier, weil das Repo öffentlich ist.
+
+Ziel: Ein MCP-Server unter `MCP_URL/mcp`, den Peter in claude.ai als eigenen Konnektor einbindet. Claude kann darüber Gegenstände, Boxen, Räume und Kategorien verwalten, Fotos ansehen und die Inbox abarbeiten. Der Server handelt im Namen des angemeldeten Benutzers und mit dessen Rechten.
 
 ---
 
@@ -12,7 +18,7 @@ Diese Punkte bestimmen die Reihenfolge der Umsetzung.
 
 | Befund | Folge |
 |---|---|
-| **laravel/mcp verlangt Laravel ≥ 12.41.1** (`illuminate/*: ^12.41.1\|^13.0`). Die App läuft auf **Laravel 11.54**. | Zuerst Laravel aktualisieren. Laravel 11 erhält ohnehin keine Sicherheitsupdates mehr. Empfehlung: über 12 auf **13** (PHP 8.4 ist vorhanden). |
+| **laravel/mcp verlangt Laravel ≥ 12.41.1** (`illuminate/*: ^12.41.1\|^13.0`). Die App läuft auf **Laravel 11.54**. | Zuerst Laravel aktualisieren. Laravel 11 erhält ohnehin keine Sicherheitsupdates mehr. **Entschieden: direkt auf Laravel 13** (PHP 8.4 ist vorhanden). |
 | Validierung und Standortlogik stehen direkt in den Controllern (`$request->validate([...])`, Standort-Exklusivität in `ItemController::store/update`). Es gibt keine FormRequests, Services oder Actions. | Um keine Logik doppelt zu haben, wird sie vorher in Actions ausgelagert. Die API-Controller und die MCP-Werkzeuge rufen dann dieselben Actions auf. |
 | **Es gibt keine Tests** (kein `tests/`, kein `phpunit.xml`). | Testgerüst zuerst aufbauen (PHPUnit 11 ist als Abhängigkeit schon da). Die Actions werden vor dem Umbau mit Tests abgesichert. |
 | Nginx leitet nur `/api` und `*.php` an PHP weiter; alles andere bekommt `index.html`. | `/mcp`, `/oauth/*`, `/.well-known/*` und `/u/*` (Upload-Link) müssen in `docker/nginx.conf` zusätzlich an PHP gehen. |
@@ -20,7 +26,9 @@ Diese Punkte bestimmen die Reihenfolge der Umsetzung.
 | Im PHP-Image fehlen **GD und Imagick**. iPhones liefern teils **HEIC**. | Zum Verkleinern der Fotos Imagick mit HEIC-Unterstützung ins Image aufnehmen (Alpine: `imagemagick`, `imagemagick-heic`, PECL `imagick`). |
 | Die Raumsuche (`room_id`) findet keine Gegenstände in Boxen, weil bei diesen `room_id` leer ist. | Die neue Such-Action sucht im Raum **einschliesslich** der Boxen und des Zubehörs. |
 | Die App meldet sich heute nur über Sanctum-Token an (SPA). Es gibt keine serverseitige Login-Seite mit Session. | OAuth (Passport) braucht für die Freigabe einen angemeldeten Benutzer im Browser. Dafür ist eine schlichte Login- und Freigabeseite (Blade) nötig. |
-| Die Access-List im Nginx Proxy Manager hat bis Oktober nicht gegriffen (siehe Sicherheitsprüfung). | Vor dem Freischalten von `/mcp` die Access-List korrigieren und testen. |
+| Die Access-List im Nginx Proxy Manager hat bis Oktober nicht gegriffen (siehe Sicherheitsprüfung). | Vor dem Freischalten von `/mcp` die Access-Lists beider Hosts korrigieren und von aussen testen. |
+| Fotos und Dokumente liegen unter `/storage/…` und sind **ohne Anmeldung** abrufbar (nur durch die UUID im Namen geschützt). | **Entschieden:** künftig nur noch mit Anmeldung (eigener Schritt 11, vor «Schnell erfassen»). |
+| Auf Peters PC gibt es kein PHP, Composer, Docker oder WSL. | Tests laufen in **GitHub Actions** auf jedem Branch-Push. Das baut kein Docker-Image. |
 
 ---
 
@@ -34,9 +42,11 @@ Quelle: Anthropic-Doku zu eigenen Konnektoren (`support.claude.com` Artikel 1117
 - OAuth 2.1 Authorization Code mit **PKCE S256**. Client Credentials wird nicht unterstützt.
 - Client-Registrierung: **automatisch per DCR** (RFC 7591), über CIMD oder mit eigener Client-ID/-Secret («Your own OAuth client» unter «Other options»).
 - Redirect-URL: `https://claude.ai/api/mcp/auth_callback`.
-- Discovery: Der MCP-Endpunkt antwortet ohne Token mit **401** und `WWW-Authenticate: Bearer resource_metadata="…"`. Die Protected Resource Metadata (RFC 9728) muss im Feld `resource` **genau** `APP_URL/mcp` enthalten. Der Autorisierungsserver liefert RFC-8414-Metadaten.
+- Discovery: Der MCP-Endpunkt antwortet ohne Token mit **401** und `WWW-Authenticate: Bearer resource_metadata="…"`. Die Protected Resource Metadata (RFC 9728) muss im Feld `resource` **genau** `MCP_URL/mcp` enthalten. Der Autorisierungsserver liefert RFC-8414-Metadaten.
 - Token-Endpunkt: `application/x-www-form-urlencoded`. Refresh-Tokens werden rotiert, bei ungültigem Refresh kommt `invalid_grant`.
 - Claude ruft den Server **aus Anthropics Netz** auf, ausgehend von `160.79.104.0/21` und `153.61.208.0/20`. Das gilt auch für Discovery und den Token-Endpunkt.
+
+  Beleg: Anthropic, «IP addresses», https://platform.claude.com/docs/en/api/ip-addresses (gelesen am 05.12.2026), Abschnitt «Outbound IP addresses»: *«These are the stable IP addresses that Anthropic uses for outbound requests (for example, when making MCP tool calls to external servers).»* Darunter unter «IPv4»: `160.79.104.0/21`, `153.61.208.0/20`. Für ausgehende Verbindungen sind keine IPv6-Bereiche aufgeführt. Die Seite sagt: *«These addresses will not change without notice.»* Die Bereiche gelten für **alle** Claude-Benutzer, nicht nur für Peter. Den eigentlichen Schutz gibt OAuth, die Access-List ist nur eine zusätzliche Hürde.
 - Laut Doku stehen eigene Konnektoren in allen Plänen zur Verfügung, auch in der mobilen App.
 
 ### Was laravel/mcp bietet
@@ -51,28 +61,33 @@ Quelle: `laravel.com/docs/12.x/mcp`.
 
 ### Ablauf
 
-1. Peter fügt in claude.ai einen Konnektor mit der Adresse `APP_URL/mcp` hinzu.
+1. Peter fügt in claude.ai einen Konnektor mit der Adresse `MCP_URL/mcp` hinzu.
 2. claude.ai ruft `/mcp` auf, erhält 401, liest die Metadaten und registriert sich per DCR.
-3. **Peters Browser** wird auf `APP_URL/oauth/authorize` umgeleitet. Ist er nicht angemeldet, erscheint die neue Login-Seite: Benutzername und Passwort, mit Login-Protokoll und Sperre nach Fehlversuchen wie in der App. Danach kommt die Freigabeseite «Claude möchte in deinem Namen auf das Inventar zugreifen».
+3. **Peters Browser** wird auf `MCP_URL/oauth/authorize` umgeleitet. Ist er nicht angemeldet, erscheint die neue Login-Seite: Benutzername und Passwort, mit Login-Protokoll und Sperre nach Fehlversuchen wie in der App. Danach kommt die Freigabeseite «Claude möchte in deinem Namen auf das Inventar zugreifen».
 4. Nach der Freigabe holt Claude die Tokens vom Token-Endpunkt (aus Anthropics Netz).
 5. Jeder MCP-Aufruf läuft danach als Peters Benutzer. Rolle, Kategorie-Rechte und Kaufpreis-Sichtbarkeit gelten wie in der App.
 
 ### Netzwerk und Access-List
 
-| Pfad | Muss erreichbar sein von |
-|---|---|
-| `/mcp`, `/.well-known/*`, `/oauth/token`, `/oauth/register` | Anthropics Netz (`160.79.104.0/21`, `153.61.208.0/20`) |
-| `/oauth/authorize`, Login-Seite | **Peters Browser**, also zu Hause oder per VPN |
-| `/u/{token}` (Upload-Link) | Peters Handy, zu Hause oder per VPN |
-| alle anderen Pfade (App, `/api`) | wie bisher |
+**Entschieden:** zwei Proxy-Hosts im NPM, beide auf denselben Container (Port 8080).
 
-Wichtig: Die erste Anmeldung in claude.ai (Schritt 3) geht nur, wenn der Browser die Autorisierungsseite erreicht, also zu Hause oder per VPN. Danach arbeitet Claude mit dem Refresh-Token weiter, auch von unterwegs.
+| Host | Pfade | Access-List im NPM |
+|---|---|---|
+| `MCP_URL` (`inventar-mcp.<Domain>`) | **nur** `/mcp`, `/.well-known/*`, `/oauth/*` (inkl. Login- und Freigabeseite) | «Heimnetz und Claude und VPN» = Heimnetz + VPN-Netz + `160.79.104.0/21` + `153.61.208.0/20` |
+| `APP_URL` (`inventar.<Domain>`) | Webseite, `/api`, `/u/{token}` (Upload-Link) | «Heimnetz und VPN», **ohne** Claude-Netz |
 
-Die Access-List im NPM gilt pro Proxy-Host. Für unterschiedliche Regeln pro Pfad braucht es «Custom Locations» oder eine eigene Nginx-Konfiguration im NPM (offene Frage 1).
+- Auf dem MCP-Host liefert die App **nichts anderes** aus. Laravel bindet die Routen an den Host (`Route::domain(...)`), Nginx im Container gibt für alle anderen Pfade auf diesem Host 404 zurück. Zusätzlich kann im NPM eine «Custom Location» `/` mit `deny all` gesetzt werden.
+- Umgekehrt antworten `/mcp` und `/oauth/*` auf dem App-Host mit 404.
+- Die erste Anmeldung in claude.ai geht nur, wenn Peters Browser `MCP_URL/oauth/authorize` erreicht, also zu Hause oder per VPN. Danach arbeitet Claude mit dem Refresh-Token weiter, auch wenn Peter unterwegs ist.
+- Der Upload-Link liegt auf dem App-Host und ist damit zu Hause oder per VPN erreichbar, nicht für Claude.
+- Neue Einstellung `MCP_URL` in `.env`/Compose-Datei. Die OAuth-Metadaten und `resource` verwenden sie, nicht `APP_URL`.
+- Die Session-Cookies der Login-Seite gelten nur für den MCP-Host (`SESSION_DOMAIN` nicht teilen).
+- Ausprobieren von aussen (Schritt 5): Vom Handy ohne VPN müssen beide Hosts **403** liefern. Vom Heimnetz liefert `MCP_URL/mcp` ohne Token **401**.
 
 ### Rechte
 
 - Rolle `viewer`: nur lesende Werkzeuge. Schreibende werden über `shouldRegister()` ausgeblendet.
+- Neue Rolle `erfasser` (für die Kinder, siehe 3.2): im MCP wie `viewer`, nur lesend.
 - Rolle `editor`: lesen und schreiben, ohne Löschen.
 - Rolle `admin`: alles, auch Löschen. Das entspricht den Routengruppen in `routes/api.php`.
 - `purchase_price` wird ausgeblendet, wenn `canViewKaufpreis()` falsch ist. Die Kategorie-Rechte wirken über `Item::visibleToUser()`.
@@ -104,7 +119,7 @@ Legende: **L** = nur lesen (`IsReadOnly`), **S** = schreibend, **D** = destrukti
 | `gegenstand-verleihen` | S | `gegenstand`, `person` | setzt `loaned_to_person_id` |
 | `gegenstand-zuruecknehmen` | S, idempotent | `gegenstand` | leert `loaned_to_person_id` |
 | `ausgeliehene-anzeigen` | L | `person?` | wie `GET /api/loans` |
-| `gegenstand-loeschen` | D, A | `gegenstand`, `bestaetigung` (Name des Gegenstands) | löscht samt Fotos und Dokumenten. Zubehör wird nicht mitgelöscht, sondern an den Ort des Gegenstands verschoben (offene Frage 6). |
+| `gegenstand-loeschen` | D, A | `gegenstand`, `bestaetigung` (Name des Gegenstands) | löscht samt Fotos und Dokumenten. Zubehör wird nicht mitgelöscht, sondern an den Ort des Gegenstands verschoben (entschieden). |
 | `gegenstaende-verschieben` | D | `gegenstaende` (Liste, max. 50), `box?` \| `raum?` \| `inbox?` | Massenänderung in einer Transaktion. Antwortet mit einer Liste «vorher → nachher». |
 | `gegenstaende-status-setzen` | D | `gegenstaende` (Liste), `status` (`entsorgt`, `verkauft` …), `datum?`, `notiz?` | Massenänderung des Lebenszyklus |
 
@@ -150,7 +165,7 @@ Legende: **L** = nur lesen (`IsReadOnly`), **S** = schreibend, **D** = destrukti
 
 | Werkzeug | Art | Parameter | Wirkung |
 |---|---|---|---|
-| `upload-link-erstellen` | S | `gegenstand`, `gueltig_minuten?` (Standard 15, max. 60) | Erzeugt einen einmaligen Link `APP_URL/u/{token}`. Siehe 3.1. |
+| `upload-link-erstellen` | S | `gegenstand` | Erzeugt einen Link `APP_URL/u/{token}`, 15 Minuten gültig, für bis zu 10 Dateien. Siehe 3.1. |
 | `foto-loeschen` | D, A | `foto` | wie `DELETE /api/images/{id}` |
 | `dokumente-anzeigen` | L | `gegenstand` | Liste der Dokumente (Typ, Name, Grösse). Inhalte werden nicht zurückgegeben. |
 
@@ -176,9 +191,9 @@ Ablauf:
 5. Danach zeigt die Seite «3 Dateien hochgeladen». Claude kann sie mit `fotos-anzeigen` ansehen.
 
 Technik:
-- Neue Tabelle `upload_links`: `id`, `token_hash` (SHA-256, das Token selbst wird nicht gespeichert), `item_id`, `user_id`, `expires_at`, `used_at`, `max_files` (Standard 10), `files_uploaded`, `created_at`.
+- Neue Tabelle `upload_links`: `id`, `token_hash` (SHA-256, das Token selbst wird nicht gespeichert), `item_id`, `user_id`, `expires_at`, `max_files` (10), `files_uploaded`, `created_at`.
 - Das Token ist zufällig (32 Byte, Base64-URL) und läuft nach 15 Minuten ab.
-- «Einmalig» bedeutet: Der Link gilt für **eine** Upload-Sitzung. Nach dem ersten erfolgreichen Absenden ist er verbraucht (offene Frage 3).
+- **Entschieden:** Der Link darf innerhalb der 15 Minuten **mehrmals** benutzt werden (z. B. erst Fotos, dann die Rechnung), insgesamt für **höchstens 10 Dateien**. Danach oder nach Ablauf antwortet er mit «Link abgelaufen». Die Spalte `used_at` entfällt; massgebend sind `expires_at` und `files_uploaded`.
 - Hochgeladen wird im Namen des Benutzers, der den Link erzeugt hat (`user_id`).
 - Schutz: Rate-Limit pro IP, gleiche Typprüfung wie heute (Endung aus dem Inhalt), max. 15 MB pro Datei, CSRF-Token in der Seite, `Cache-Control: no-store`, keine Referrer-Weitergabe.
 - Abgelaufene Links räumt ein geplanter Befehl auf (`upload-links:prune`). Dafür braucht der Container einen Scheduler, z. B. als weiteres Programm in supervisord.
@@ -193,9 +208,20 @@ Technik:
 
 Ablauf:
 1. In der unteren Leiste am Handy und auf dem Dashboard gibt es einen neuen Knopf **«Schnell erfassen»** (Kamera-Symbol).
-2. Er öffnet direkt die Kamera (`<input type="file" accept="image/*" capture="environment">`), ohne Formular. Mehrere Fotos hintereinander sind möglich, jedes wird ein eigener Gegenstand (offene Frage 4).
-3. Jedes Foto geht sofort an einen neuen Endpunkt `POST /api/items/quick` (Rolle editor oder admin). Er legt einen Gegenstand mit dem Namen «Schnellerfassung 05.12.2026 19:12» **in der Inbox** an und hängt das Foto an.
-4. Rückmeldung: kurzer Toast «In der Inbox gespeichert», die Kamera bleibt bereit.
+2. Er öffnet eine schlichte Seite mit einem grossen Knopf «Foto aufnehmen» (`<input type="file" accept="image/*" capture="environment">`), ohne Formular.
+3. Das erste Foto geht sofort an `POST /api/items/quick`. Der Endpunkt legt einen Gegenstand «Schnellerfassung 05.12.2026 19:12» **in der Inbox** an und hängt das Foto an.
+4. **Entschieden:** Jedes weitere Foto gehört **zum selben Gegenstand** (z. B. Vorderseite, Typenschild, Kaufbeleg) und geht an `POST /api/items/quick/{id}/images`.
+5. Der Knopf **«Nächster Gegenstand»** schliesst den aktuellen ab. Das nächste Foto legt wieder einen neuen Gegenstand an.
+6. Rückmeldung: Vorschaubilder der Fotos des aktuellen Gegenstands und der Text «In der Inbox gespeichert».
+
+**Entschieden: neue Rolle `erfasser`** für die Kinder:
+- darf alles **lesen** wie `viewer` (Kategorie-Rechte gelten weiter)
+- darf **nur** über «Schnell erfassen» neue Gegenstände in die Inbox legen und Fotos an **eigene, noch in der Inbox liegende** Schnellerfassungen anhängen
+- darf sonst nichts ändern, auch nicht die eigenen Einträge bearbeiten oder einsortieren
+- Dafür bekommt `items` eine neue Spalte `created_by` (Benutzer-ID), damit «eigene Schnellerfassung» prüfbar ist. Sie ist auch sonst nützlich: «Wer hat das erfasst?»
+- Die Rolle in `users.role` erweitern: eine Migration wie `2026_08_19_000001_fix_role_enum_editor_value` (SQLite-Spalte neu aufbauen), mit funktionierendem `down()`.
+- Den bestehenden Benutzer der Kinder von `viewer` auf `erfasser` umstellen. Das ist eine Datenänderung in Produktion und geschieht erst nach Peters OK, in der App unter «Benutzer» und nicht per Migration.
+- In der Webseite sieht `erfasser` die Navigation wie `viewer`, zusätzlich den Knopf «Schnell erfassen».
 
 Abarbeiten mit Claude:
 1. «Arbeite die Inbox ab.» Claude ruft `inbox-anzeigen` auf.
@@ -210,6 +236,27 @@ Abarbeiten mit Claude:
 - Verkleinern beim Abruf mit Imagick: lange Kante 1024 px (`mittel`) oder 512 px (`klein`), JPEG-Qualität 75, EXIF-Drehung anwenden, Metadaten entfernen (GPS!). HEIC wird dabei in JPEG umgewandelt.
 - Zwischenspeicher: verkleinerte Fassung unter `storage/app/thumbs/{bild-id}-{groesse}.jpg`, damit nicht jedes Mal neu gerechnet wird.
 - Wie claude.ai Bilder auf die 150 000-Zeichen-Grenze anrechnet, ist nicht dokumentiert. Deshalb höchstens 3 Bilder pro Aufruf und Grösse `mittel` (etwa 80–150 KB), in Schritt 9 mit echten Fotos testen.
+
+### 3.4 Fotos und Dokumente nur mit Anmeldung
+
+**Entschieden**, als eigener Schritt 11 vor «Schnell erfassen».
+
+Heute:
+- Dateien liegen auf der Disk `public` (`storage/app/public/images|documents`, auf dem NAS).
+- `php artisan storage:link` (in `docker/start.sh`) macht sie unter `/storage/…` erreichbar.
+- Nginx liefert sie als statische Dateien aus, ohne Anmeldung.
+
+Problem: Die Webseite zeigt Bilder mit `<img src>`. Ein `<img>` kann keinen `Authorization`-Header mitschicken, und die App meldet sich mit einem Bearer-Token an, nicht mit einem Cookie.
+
+Lösung: **signierte, kurzlebige Links**.
+- Neue Route `GET /files/{typ}/{id}` (Typ `image` oder `document`, optional `?groesse=klein|mittel`). Sie ist mit `URL::temporarySignedRoute(...)` signiert, z. B. 2 Stunden gültig. Laravel prüft Signatur und Ablauf und streamt die Datei mit `Cache-Control: private`.
+- Die API liefert in `url` bzw. `image_url` künftig diese signierten Links statt `/storage/…`. Signiert wird nur, wenn der anfragende Benutzer den Gegenstand sehen darf (Kategorie-Rechte). Das Frontend muss dafür kaum geändert werden.
+- `docker/nginx.conf`: `location /storage { return 404; }`. `storage:link` in `start.sh` entfällt, der Link `public/storage` wird beim Start entfernt.
+- Die Dateien bleiben, wo sie sind (kein Verschieben auf dem NAS, keine Datenmigration).
+- Gleiche Route für die verkleinerten Fassungen (`ResizedImage`), damit die Listen in der App schneller laden.
+- Das ZIP-Backup unter «Einstellungen» liest die Dateien direkt vom Datenträger und ist nicht betroffen.
+
+Zu prüfen in diesem Schritt: Wo baut das Frontend heute selbst `/storage/…`-Pfade zusammen statt `url` aus der API zu nehmen?
 
 ---
 
@@ -248,10 +295,11 @@ Die MCP-Werkzeuge liegen unter `backend/app/Mcp/Tools/…` und der Server unter 
   - Rechte (viewer sieht keine Schreibwerkzeuge, editor kein Löschen)
   - Kaufpreis ausgeblendet ohne Berechtigung
   - Annotationen (`readOnlyHint`/`destructiveHint` in der Werkzeugliste)
-- Upload-Link: gültig, abgelaufen, schon benutzt, falscher Typ (z. B. `.php` als Bild getarnt), zu gross, Rate-Limit.
-- Schnell erfassen: legt Gegenstand in der Inbox an, Foto hängt dran, viewer bekommt 403.
+- Upload-Link: gültig, mehrmals innerhalb der Frist, abgelaufen, 11. Datei abgelehnt, falscher Typ (z. B. `.php` als Bild getarnt), zu gross, Rate-Limit.
+- Schnell erfassen: legt Gegenstand in der Inbox an, weitere Fotos hängen am selben Gegenstand, «Nächster Gegenstand» legt einen neuen an; `erfasser` darf nur das (alle anderen Schreib-Endpunkte 403), `viewer` bekommt 403, `erfasser` kann fremde Gegenstände nicht ergänzen.
+- Dateien nur mit Anmeldung: `/storage/…` liefert 403/404, signierte Links funktionieren bis zum Ablauf, manipulierte oder abgelaufene Signatur → 403, Rechte (Kategorie, Rolle) gelten auch für Dateien.
 - Fotos: Verkleinerung (Grösse, EXIF-Drehung, GPS entfernt, HEIC → JPEG).
-- OAuth: `/mcp` ohne Token → 401 mit `WWW-Authenticate`; Metadaten enthalten `resource = APP_URL/mcp`. Der vollständige Ablauf wird von Hand mit dem MCP Inspector und claude.ai geprüft.
+- OAuth: `/mcp` ohne Token → 401 mit `WWW-Authenticate`; Metadaten enthalten `resource = MCP_URL/mcp`; MCP- und OAuth-Routen antworten nur auf dem MCP-Host, alle anderen Pfade dort mit 404. Der vollständige Ablauf wird von Hand mit dem MCP Inspector und claude.ai geprüft.
 - GitHub Actions: neuer Job «Tests», der vor dem Docker-Build läuft. Der Build startet nur, wenn die Tests grün sind.
 
 ---
@@ -265,37 +313,46 @@ Jeder Schritt bekommt einen eigenen Branch, wird von Peter geprüft und danach g
 | 1 | Testgerüst (PHPUnit, Factories, CI-Job), erste API-Feature-Tests für Gegenstände, Boxen und Räume | `chore/tests` | keines |
 | 2 | **Laravel 11 → 12**, dann **12 → 13**, Abhängigkeiten aktualisieren, Tests grün | `chore/laravel-13` | mittel, **Snapshot** |
 | 3 | Logik in Actions auslagern (Abschnitt 4), Controller dünn, API unverändert; dabei die 500-Rückfallroute in `web.php` beheben | `refactor/actions` | gering (Tests) |
-| 4 | Passport installieren, Login- und Freigabeseite (Blade), `laravel/mcp` installieren, leerer `InventarServer` mit einem Werkzeug `raeume-auflisten`, nginx-Routen, Passport-Schlüssel in der Compose-Datei auf der VM. Dann mit MCP Inspector und claude.ai verbinden (zuerst nur aus dem Heimnetz) | `feature/mcp-grundgeruest` | mittel, Migration (Passport-Tabellen), **Snapshot** |
-| 5 | NPM-Access-List pro Pfad (Abschnitt 1) einrichten und von aussen testen | – (NPM, Peter) | – |
+| 4 | Passport installieren, Login- und Freigabeseite (Blade), `laravel/mcp` installieren, leerer `InventarServer` mit einem Werkzeug `raeume-auflisten`. Routen an den MCP-Host binden, nginx-Routen, Einstellung `MCP_URL`, Passport-Schlüssel in der Compose-Datei auf der VM. Dann mit MCP Inspector und claude.ai verbinden | `feature/mcp-grundgeruest` | mittel, Migration (Passport-Tabellen), **Snapshot** |
+| 5 | Zweiter Proxy-Host `inventar-mcp.<Domain>` im NPM mit Access-List «Heimnetz und Claude und VPN»; Access-List der Webseite auf «Heimnetz und VPN» (ohne Claude) korrigieren; beides von aussen testen (Abschnitt 1) | – (NPM, Peter) | – |
 | 6 | Lesende Werkzeuge: suchen, anzeigen, Boxen, Räume, Kategorien, Personen, Inbox, Ausleihen | `feature/mcp-lesen` | gering |
 | 7 | Schreibende Werkzeuge ohne Löschen: anlegen, bearbeiten, verschieben, Zubehör, verleihen, Box/Raum anlegen und ändern, Kategorie anlegen | `feature/mcp-schreiben` | gering |
 | 8 | Destruktive Werkzeuge: Löschen mit `inhalt_nach`, Massenänderungen | `feature/mcp-loeschen` | gering |
 | 9 | Imagick/HEIC ins Dockerfile, `ResizedImage`, `fotos-anzeigen`; mit echten Handyfotos in claude.ai testen (Grösse, Anzahl) | `feature/mcp-fotos` | gering (Image grösser) |
-| 10 | Upload-Link: Tabelle, Werkzeug, Seite `/u/{token}`, Scheduler fürs Aufräumen | `feature/upload-link` | gering, Migration |
-| 11 | «Schnell erfassen»: Endpunkt `POST /api/items/quick`, Knopf in der Webseite | `feature/schnell-erfassen` | gering |
-| 12 | Inbox-Abarbeitung mit Claude im Alltag erproben, Texte der Werkzeuge nachschärfen, ggf. MCP-Prompt «Inbox abarbeiten» | `feature/mcp-feinschliff` | keines |
+| 10 | Upload-Link: Tabelle, Werkzeug, Seite `/u/{token}` (mehrmals in 15 Minuten, bis 10 Dateien), Scheduler fürs Aufräumen | `feature/upload-link` | gering, Migration |
+| 11 | **Fotos und Dokumente nur mit Anmeldung** (Abschnitt 3.4): signierte Links, `/storage` sperren, Frontend anpassen | `feature/dateien-geschuetzt` | mittel (alle Bilder der App betroffen) |
+| 12 | Rolle `erfasser` (Migration Rollenspalte, Spalte `items.created_by`), Endpunkte `POST /api/items/quick` und `…/quick/{id}/images`, Seite «Schnell erfassen» mit «Nächster Gegenstand» | `feature/schnell-erfassen` | gering, Migration, **Snapshot** |
+| 13 | Inbox-Abarbeitung mit Claude im Alltag erproben, Texte der Werkzeuge nachschärfen, ggf. MCP-Prompt «Inbox abarbeiten» | `feature/mcp-feinschliff` | keines |
 
-Schritte 9 bis 11 sind unabhängig von 7 und 8 und können vorgezogen werden. Nach Schritt 6 ist der Konnektor schon nützlich (Suchen per Claude).
+Schritte 9 bis 12 sind unabhängig von 7 und 8 und können vorgezogen werden, 11 muss aber vor 12 kommen. Nach Schritt 6 ist der Konnektor schon nützlich (Suchen per Claude).
 
 ---
 
-## 7. Offene Fragen
+## 7. Entscheidungen und offene Fragen
 
-1. **Access-List pro Pfad:** Kann der NPM für `/mcp`, `/.well-known`, `/oauth/token` und `/oauth/register` Anthropics Netz zulassen und für den Rest nur Heimnetz und VPN? Das geht nur über «Custom Locations» oder eine eigene Nginx-Konfiguration. Alternative: ein eigener Proxy-Host (z. B. eine zweite Subdomain nur für MCP und OAuth).
-2. **Laravel-Ziel:** direkt auf 13 (empfohlen, weil 12 im Februar 2027 die letzten Sicherheitsupdates bekommt) oder vorerst nur 12?
-3. **Upload-Link «einmalig»:** Ist der Link nach dem ersten Absenden verbraucht, oder darf man innerhalb der 15 Minuten mehrmals hochladen (z. B. erst Fotos, dann die Rechnung)? Vorschlag: mehrmals bis `max_files`, aber nur in den 15 Minuten.
-4. **Schnell erfassen:** Ist ein Foto ein Gegenstand, oder gehören mehrere Fotos hintereinander zum selben Gegenstand (z. B. Vorderseite und Typenschild)? Vorschlag: Knopf «Weiteres Foto zum selben Gegenstand» nach jedem Foto.
-5. **Wer darf schnell erfassen?** Nur editor und admin, oder auch die Kinder (heute `viewer`)? Für die Kinder bräuchte es eine neue Rolle oder ein eigenes Recht «nur erfassen».
-6. **Löschen eines Gegenstands mit Zubehör:** Zubehör mitlöschen, an den Ort des Gegenstands verschieben (Vorschlag) oder Löschen verweigern?
-7. **Bestätigung bei destruktiven Werkzeugen:** Reicht die Rückfrage von claude.ai (`destructiveHint`), oder soll das Werkzeug zusätzlich einen Parameter `bestaetigung` (Name bzw. Anzahl) verlangen? Vorschlag: beides beim Löschen, nur Hint bei Massenänderungen.
-8. **Personen anlegen:** Soll Claude beim Verleihen eine neue Person anlegen dürfen, oder nur aus den bestehenden wählen?
-9. **Bilder sind heute öffentlich:** Fotos liegen unter `/storage/images/{uuid}` und sind ohne Anmeldung abrufbar (nur durch die UUID geschützt). Für MCP nicht nötig zu ändern, aber eine Gelegenheit, sie künftig nur angemeldet auszuliefern.
-10. **Mehrere Benutzer:** Soll sich nur Peter verbinden, oder auch weitere Familienmitglieder mit eigenem Konnektor? Technisch geht beides. Jeder sieht dann gemäss eigener Rolle.
-11. **Scheduler im Container:** Für das Aufräumen der Upload-Links und verfallener OAuth-Tokens braucht es `schedule:work` in supervisord. Ist das in Ordnung?
+### Entschieden (Peter, 05.12.2026)
+
+| # | Frage | Entscheidung |
+|---|---|---|
+| 1 | Access-List pro Pfad | Zweite Subdomain `inventar-mcp.<Domain>` nur für `/mcp`, `/.well-known`, `/oauth/*`, Access-List «Heimnetz und Claude und VPN». Webseite: «Heimnetz und VPN», ohne Claude-Netz. Claude-Netz belegt durch Anthropic, siehe Abschnitt 1. |
+| 2 | Laravel-Ziel | direkt Laravel 13 |
+| 3 | Upload-Link | mehrmals innerhalb von 15 Minuten, bis 10 Dateien |
+| 4 | Schnell erfassen | mehrere Fotos pro Gegenstand, Knopf «Nächster Gegenstand» |
+| 5 | Kinder | dürfen erfassen, mit eigener Rolle `erfasser`, die nur in die Inbox erfassen darf |
+| 6 | Zubehör beim Löschen | an den Ort des gelöschten Gegenstands verschieben |
+| 7 | Dateien öffentlich | Fotos und Dokumente nur noch mit Anmeldung, eigener Schritt vor «Schnell erfassen» |
+
+### Noch offen
+
+1. **Bestätigung bei destruktiven Werkzeugen:** Reicht die Rückfrage von claude.ai (`destructiveHint`), oder soll das Werkzeug zusätzlich einen Parameter `bestaetigung` (Name bzw. Anzahl) verlangen? Vorschlag: beides beim Löschen, nur Hint bei Massenänderungen.
+2. **Personen anlegen:** Soll Claude beim Verleihen eine neue Person anlegen dürfen, oder nur aus den bestehenden wählen?
+3. **Mehrere Benutzer:** Soll sich nur Peter verbinden, oder auch weitere Familienmitglieder mit eigenem Konnektor? Technisch geht beides. Jeder sieht dann gemäss eigener Rolle.
+4. **Scheduler im Container:** Für das Aufräumen der Upload-Links und verfallener OAuth-Tokens braucht es `schedule:work` in supervisord. Ist das in Ordnung?
+5. **VPN-Netz:** Welcher Adressbereich gehört in die Access-Lists für «VPN»? Das trägt Peter im NPM ein, es gehört nicht ins Repo.
 
 ---
 
 ## 8. Quellen
 
 - Laravel MCP: `https://laravel.com/docs/12.x/mcp` (es gibt bereits eine Fassung für 13.x), `composer.json` von `laravel/mcp`
-- Anthropic: «Getting started with custom connectors using remote MCP» (support.claude.com, Artikel 11175166); `claude.com/docs/connectors/building` mit den Unterseiten `authentication`, `review-criteria` und `files`; IP-Adressen: `platform.claude.com/docs/en/api/ip-addresses`
+- Anthropic: «Getting started with custom connectors using remote MCP» (support.claude.com, Artikel 11175166); `claude.com/docs/connectors/building` mit den Unterseiten `authentication`, `review-criteria` und `files`; IP-Adressen: https://platform.claude.com/docs/en/api/ip-addresses (Abschnitt «Outbound IP addresses», gelesen am 05.12.2026)
