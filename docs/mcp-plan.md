@@ -1,6 +1,6 @@
 # Plan: MCP-Server für die Inventarverwaltung
 
-Stand: 5. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Gebaut ist noch nichts.
+Stand: 5. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Gebaut sind Schritte 1 und 2 (gemergt) und Schritt 3 (Branch `refactor/actions`, siehe Abschnitt 6).
 
 Adressen in diesem Dokument:
 - `APP_URL`: die bestehende Webseite (`inventar.<Domain>`)
@@ -22,7 +22,7 @@ Diese Punkte bestimmen die Reihenfolge der Umsetzung.
 | Validierung und Standortlogik stehen direkt in den Controllern (`$request->validate([...])`, Standort-Exklusivität in `ItemController::store/update`). Es gibt keine FormRequests, Services oder Actions. | Um keine Logik doppelt zu haben, wird sie vorher in Actions ausgelagert. Die API-Controller und die MCP-Werkzeuge rufen dann dieselben Actions auf. |
 | **Es gibt keine Tests** (kein `tests/`, kein `phpunit.xml`). | Testgerüst zuerst aufbauen (PHPUnit 11 ist als Abhängigkeit schon da). Die Actions werden vor dem Umbau mit Tests abgesichert. |
 | Nginx leitet nur `/api` und `*.php` an PHP weiter; alles andere bekommt `index.html`. | `/mcp`, `/oauth/*`, `/.well-known/*` und `/u/*` (Upload-Link) müssen in `docker/nginx.conf` zusätzlich an PHP gehen. |
-| `routes/web.php` hat eine Rückfallroute `/{any}`, die eine nicht vorhandene View `app` rendert (HTTP 500 bei unbekannten Pfaden). | Diese Route korrigieren bzw. auf 404 umstellen, damit sie den neuen Routen nicht in die Quere kommt. |
+| `routes/web.php` hat eine Rückfallroute `/{any}`, die eine nicht vorhandene View `app` rendert (HTTP 500 bei unbekannten Pfaden). | Diese Route korrigieren bzw. auf 404 umstellen, damit sie den neuen Routen nicht in die Quere kommt. **Erledigt in Schritt 3:** Route entfernt, unbekannte Pfade liefern 404. |
 | Im PHP-Image fehlen **GD und Imagick**. iPhones liefern teils **HEIC**. | Zum Verkleinern der Fotos Imagick mit HEIC-Unterstützung ins Image aufnehmen (Alpine: `imagemagick`, `imagemagick-heic`, PECL `imagick`). |
 | Die Raumsuche (`room_id`) findet keine Gegenstände in Boxen, weil bei diesen `room_id` leer ist. | Die neue Such-Action sucht im Raum **einschliesslich** der Boxen und des Zubehörs. |
 | Die App meldet sich heute nur über Sanctum-Token an (SPA). Es gibt keine serverseitige Login-Seite mit Session. | OAuth (Passport) braucht für die Freigabe einen angemeldeten Benutzer im Browser. Dafür ist eine schlichte Login- und Freigabeseite (Blade) nötig. |
@@ -313,6 +313,7 @@ Jeder Schritt bekommt einen eigenen Branch, wird von Peter geprüft und danach g
 | 1 | Testgerüst (PHPUnit, Factories, CI-Job), erste API-Feature-Tests für Gegenstände, Boxen und Räume | `chore/tests` | keines |
 | 2 | **Laravel 11 → 12**, dann **12 → 13**, Abhängigkeiten aktualisieren, Tests grün | `chore/laravel-13` | mittel, **Snapshot** |
 | 3 | Logik in Actions auslagern (Abschnitt 4), Controller dünn, API unverändert; dabei die 500-Rückfallroute in `web.php` beheben | `refactor/actions` | gering (Tests) |
+| 3a–3c | **Block «Familien-Webseite»** (unten): «In Box verschieben», QR-Etiketten, Scan reparieren | siehe unten | gering |
 | 4 | Passport installieren, Login- und Freigabeseite (Blade), `laravel/mcp` installieren, leerer `InventarServer` mit einem Werkzeug `raeume-auflisten`. Routen an den MCP-Host binden, nginx-Routen, Einstellung `MCP_URL`, Passport-Schlüssel in der Compose-Datei auf der VM. Dann mit MCP Inspector und claude.ai verbinden | `feature/mcp-grundgeruest` | mittel, Migration (Passport-Tabellen), **Snapshot** |
 | 5 | Zweiter Proxy-Host `inventar-mcp.<Domain>` im NPM mit Access-List «Heimnetz und Claude und VPN»; Access-List der Webseite auf «Heimnetz und VPN» (ohne Claude) korrigieren; beides von aussen testen (Abschnitt 1) | – (NPM, Peter) | – |
 | 6 | Lesende Werkzeuge: suchen, anzeigen, Boxen, Räume, Kategorien, Personen, Inbox, Ausleihen | `feature/mcp-lesen` | gering |
@@ -325,6 +326,72 @@ Jeder Schritt bekommt einen eigenen Branch, wird von Peter geprüft und danach g
 | 13 | Inbox-Abarbeitung mit Claude im Alltag erproben, Texte der Werkzeuge nachschärfen, ggf. MCP-Prompt «Inbox abarbeiten» | `feature/mcp-feinschliff` | keines |
 
 Schritte 9 bis 12 sind unabhängig von 7 und 8 und können vorgezogen werden, 11 muss aber vor 12 kommen. Nach Schritt 6 ist der Konnektor schon nützlich (Suchen per Claude).
+
+### Stand Schritt 3 (`refactor/actions`)
+
+Umgesetzt, noch nicht gemergt:
+- Actions: `Items/SearchItems`, `CreateItem`, `UpdateItem`, `MoveItem`, `DeleteItem`; `Boxes/CreateBox`, `MoveBox`, `DeleteBox`; `Rooms/DeleteRoom`; `Images/StoreImage`; `Documents/StoreDocument`.
+- Support: `ItemRules`, `ItemPresenter` (Kaufpreis), `IdResolver` (Zahl und `I42`/`B10`/`R3`; Namen kommen in Schritt 6).
+- Fachliche Fehler werfen `App\Actions\ActionException` (Text + HTTP-Status). Die API gibt sie im bisherigen Format aus, die MCP-Werkzeuge melden den Text an Claude.
+- `SearchItems` kann den Raum **einschliesslich Boxen und Zubehör** durchsuchen (Parameter `roomIncludesContents`). Die API nutzt das nicht; ihr Verhalten ist unverändert.
+- Behoben: `GET /api/dashboard/categories` (HTTP 500, `having()` ohne `GROUP BY` in SQLite) und die Rückfallroute `/{any}` (HTTP 500, fehlende View). Unbekannte Pfade liefern jetzt 404.
+- Bewusst noch nicht gebaut, weil heute keine API sie braucht: `LoanItem` (Schritt 7), `ResizedImage` (Schritt 9), Löschen mit Ziel für den Inhalt und «Zubehör beim Löschen verschieben» (Schritt 8), eigene Actions für Raum anlegen/ändern (heute je eine Zeile, kommen mit Schritt 7).
+
+### Block «Familien-Webseite» (nach Schritt 3, vor Schritt 4)
+
+Ziel: Die Familie (auch die Kinder) soll ohne Claude im Alltag mit der Webseite zurechtkommen: Box scannen, sehen was drin ist, Gegenstände in eine andere Box legen. Kein neues Konzept, nur die drei häufigsten Handgriffe einfach machen. **Nur geplant, nicht gebaut.**
+
+Unabhängig vom MCP-Teil, kann vor oder parallel zu Schritt 4 laufen. Keine Migration nötig.
+
+#### 3a «In Box verschieben» (`feature/in-box-verschieben`)
+
+Heute: Verschieben geht nur über «Bearbeiten» (Formular) oder in der Inbox. Auf der Gegenstands- und Boxseite gibt es keinen direkten Knopf.
+
+- **Gegenstandsseite** (`ItemDetail.vue`): Knopf **«In Box verschieben»** neben «Bearbeiten». Öffnet ein schlichtes Fenster:
+  - Suchfeld für Boxen (Name oder `B12`, vorhandene Komponente `SearchableSelect`), darunter die zuletzt benutzten Boxen
+  - Knopf **«Box scannen»**: öffnet die Kamera wie auf der Scan-Seite und übernimmt die gescannte Box
+  - zusätzlich kleine Links «Lose in Raum legen» und «In die Inbox»
+  - Bestätigung als Toast «Bohrmaschine liegt jetzt in B12 Werkzeugkiste» mit **«Rückgängig»** (ruft den alten Ort wieder auf)
+- **Boxseite** (`BoxDetail.vue`):
+  - Knopf **«Gegenstand hineinlegen»**: Gegenstand suchen oder scannen, er landet in dieser Box. Das ist der häufigste Fall («ich stehe vor der Kiste»).
+  - In der Inhaltsliste Mehrfachauswahl (Häkchen) und Knopf **«In andere Box verschieben»** für die gewählten Gegenstände.
+- Backend: Einzelne Gegenstände nutzen das bestehende `POST /api/items/{id}/assign-box`. Für die Mehrfachauswahl neu `POST /api/items/move` (`item_ids[]`, max. 50, und `box_id` | `room_id` | `inbox`), in einer Transaktion über `MoveItem`. Derselbe Endpunkt dient später dem MCP-Werkzeug `gegenstaende-verschieben`.
+- Rechte: wie heute nur `editor` und `admin`. Für `viewer` ist der Knopf ausgeblendet (siehe offene Frage 6).
+- Tests: Feature-Tests für `POST /api/items/move` (Normalfall, gemischte Ziele abgelehnt, mehr als 50, unbekannte IDs, viewer 403, Kategorie-Rechte, alles oder nichts bei Fehler).
+
+#### 3b QR-Etiketten für Boxen drucken (`feature/qr-etiketten`)
+
+Heute: Boxen haben ein Feld `qr_token` (zufällig, 32 Zeichen). Der QR-Code enthält `APP_URL/scan/{token}`. In der Webseite gibt es keinen Knopf, um ihn zu erzeugen oder zu drucken (der Endpunkt `POST /api/boxes/{id}/qr-code` wird vom Frontend nicht benutzt).
+
+- Neuer Inhalt des QR-Codes: die Anzeige-ID **`B{id}`** statt des Tokens. Sie ist kurz, ändert sich nie, steht auch lesbar auf dem Etikett und funktioniert mit der manuellen Eingabe. Vorschlag: als Adresse `APP_URL/scan/B12`, damit auch die normale Handykamera (ohne die App zu öffnen) direkt zur Box springt. Siehe offene Frage 7.
+- Neue Seite **«Etiketten drucken»** (`/boxes/etiketten`, Link auf der Boxenliste und auf der Boxseite):
+  - Boxen auswählen: einzelne Häkchen, «alle im Raum …» oder «nur Boxen ohne gedrucktes Etikett»
+  - Vorschau als Raster, Drucken über den Browser (`window.print()`, eigenes `@media print`-CSS, keine PDF-Bibliothek)
+  - Etikett: QR-Code, gross `B12`, darunter Name und Raum
+  - Format: A4-Bogen mit Klebeetiketten (z. B. 3 × 8) als Standard, siehe offene Frage 8
+- QR-Code als SVG vom Backend (`simple-qrcode` ist schon installiert): `GET /api/boxes/labels?ids[]=…` liefert pro Box `display_id`, Name, Raum und das SVG. Kein Speichern in der Datenbank nötig, kein `qr_token`.
+- Bestehende Token-QR-Codes bleiben gültig (falls schon welche gedruckt wurden, siehe 3c).
+- Später gleich für Gegenstände (`I{id}`) und Räume (`R{id}`) möglich, aber nicht in diesem Schritt.
+- Tests: Endpunkt liefert gültiges SVG mit dem richtigen Inhalt, nur für angemeldete Benutzer.
+
+#### 3c Scan reparieren (`fix/scan`)
+
+Befund im Code (`frontend/src/views/Scan.vue`), noch nicht auf dem Handy nachgestellt:
+
+1. **Token-QR-Codes gehen nicht.** Der QR-Code enthält `APP_URL/scan/{token}`. Die Scan-Seite prüft nur `I…`/`B…`/`R…` und URLs, ruft aber nie `POST /api/scan` auf. Ein Token endet deshalb immer mit «Unbekannter QR-Code».
+2. **Scan einer `…/scan/…`-Adresse in der App tut nichts.** Die Seite leitet auf `/scan/{token}` um, also auf sich selbst. Vue verwendet die Komponente weiter, `onMounted` läuft nicht erneut, und der Parameter wird nicht beobachtet.
+3. **Enter in der manuellen Eingabe geht nicht.** `@keydown.enter.prevent="handleScan"` unterdrückt das Absenden des Formulars und übergibt das Tastatur-Ereignis statt des Texts; `handleScan` bricht dann mit einem Fehler ab. Nur der Knopf «Suchen» funktioniert.
+4. «Letzte Scans» bleibt immer leer, das Ergebnisfeld wird nie gefüllt (toter Code).
+5. Im Kommentar steht eine echte Domain; das Repo ist öffentlich. Entfernen.
+
+Umbau:
+- Eine Funktion `resolveScan(text)` für Kamera, manuelle Eingabe und Adresse `/scan/:code`: erkennt `I12`/`B12`/`R12`, Adressen der eigenen App (`…/scan/B12`, `…/boxes/12`), sonst Token → `POST /api/scan`. Fremde Adressen werden **nicht** geöffnet, nur angezeigt.
+- Route-Parameter mit `watch` beobachten statt nur in `onMounted`.
+- Nach dem Scan einer Box direkt die Boxseite öffnen, mit dem Knopf «Gegenstand hineinlegen» (3a) oben. Nach dem Scan eines Gegenstands die Gegenstandsseite mit «In Box verschieben».
+- «Letzte Scans» wirklich füllen oder streichen (Vorschlag: streichen, hält die Seite einfach).
+- Prüfen von Hand auf iPhone (Safari) und Android (Chrome): Kamera-Scan, normale Handykamera, manuelle Eingabe, unbekannter Code, alter Token-Code. Es gibt keine Frontend-Tests; `resolveScan` als reine Funktion ist mit Vitest testbar, falls gewünscht.
+
+Reihenfolge: **3c zuerst** (kleinster Schritt, macht Scannen überhaupt erst brauchbar), dann 3b (Etiketten), dann 3a (Verschieben, nutzt den Scan).
 
 ---
 
@@ -349,6 +416,9 @@ Schritte 9 bis 12 sind unabhängig von 7 und 8 und können vorgezogen werden, 11
 3. **Mehrere Benutzer:** Soll sich nur Peter verbinden, oder auch weitere Familienmitglieder mit eigenem Konnektor? Technisch geht beides. Jeder sieht dann gemäss eigener Rolle.
 4. **Scheduler im Container:** Für das Aufräumen der Upload-Links und verfallener OAuth-Tokens braucht es `schedule:work` in supervisord. Ist das in Ordnung?
 5. **VPN-Netz:** Welcher Adressbereich gehört in die Access-Lists für «VPN»? Das trägt Peter im NPM ein, es gehört nicht ins Repo.
+6. **Verschieben für die Kinder (3a):** Dürfen Kinder Gegenstände in eine andere Box legen? Heute dürfen das nur `editor` und `admin`. Möglich wäre, der Rolle `erfasser` (Schritt 12) zusätzlich «verschieben» zu erlauben, aber nicht bearbeiten oder löschen. Vorschlag: ja, weil Aufräumen genau das ist, was die Kinder tun.
+7. **Inhalt des QR-Codes (3b):** nur `B12` (unabhängig von der Domain, aber die normale Handykamera öffnet dann nichts) oder `APP_URL/scan/B12` (Handykamera springt direkt in die App, Etiketten müssen bei einem Domainwechsel neu gedruckt werden)? Vorschlag: die Adresse.
+8. **Etikettenformat (3b):** Welche Etiketten bzw. welcher Drucker? A4-Bogen (z. B. Avery 3 × 8) oder ein Etikettendrucker (z. B. Brother, 62 mm Rolle)? Wurden schon Token-QR-Codes gedruckt und aufgeklebt?
 
 ---
 
