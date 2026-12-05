@@ -95,11 +95,12 @@ if command -v gh >/dev/null 2>&1; then
   run_id="$(gh run list --workflow docker.yml --branch main --limit 1 --json databaseId -q '.[0].databaseId')"
   gh run watch "$run_id" --exit-status
 elif [[ "$YES" == 1 ]]; then
-  # Ohne gh: Build-Status des aktuellen Commits über die öffentliche GitHub-API abfragen
+  # Ohne gh: Status von docker.yml (Tests + Build) für den aktuellen Commit über die öffentliche
+  # GitHub-API abfragen. Nur diesen Workflow, nicht den Lauf von tests.yml desselben Commits.
   sha="$(git rev-parse HEAD)"
   say "Warte auf GitHub-Build für ${sha:0:7} (max. 15 Minuten)"
   for _ in $(seq 1 90); do
-    run="$(curl -fsS "https://api.github.com/repos/$REPO/actions/runs?head_sha=$sha&per_page=1" || true)"
+    run="$(curl -fsS "https://api.github.com/repos/$REPO/actions/workflows/docker.yml/runs?head_sha=$sha&per_page=1" || true)"
     st="$(grep -oE '"status": ?"[a-z_]+"' <<<"$run" | head -1 | grep -oE '[a-z_]+"$' | tr -d '"' || true)"
     co="$(grep -oE '"conclusion": ?"[a-z_]+"' <<<"$run" | head -1 | grep -oE '[a-z_]+"$' | tr -d '"' || true)"
     if [[ "$st" == "completed" ]]; then
