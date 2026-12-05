@@ -6,6 +6,10 @@
 
 FROM php:8.4-fpm-alpine
 
+# PHP2Shell: Build abbrechen, falls das Basis-Image älter als 8.4.28 ist
+RUN php -r 'exit(version_compare(PHP_VERSION, "8.4.28", "<") ? 1 : 0);' \
+    || (echo "PHP $(php -r 'echo PHP_VERSION;') ist zu alt, mindestens 8.4.28 nötig" && exit 1)
+
 ARG APP_VERSION=dev
 
 # Install dependencies
