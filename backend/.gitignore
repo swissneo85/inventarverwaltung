@@ -24,3 +24,6 @@ yarn-error.log
 # OS
 .DS_Store
 Thumbs.db
+# Tests
+/.phpunit.cache
+junit.xml

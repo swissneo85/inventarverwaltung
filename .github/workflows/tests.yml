@@ -1,0 +1,49 @@
+name: Tests
+
+# Läuft bei jedem Push auf einen Branch ausser main und baut KEIN Docker-Image.
+# Auf main (und bei Tags) ruft docker.yml diesen Workflow auf; gebaut wird nur, wenn die Tests grün sind.
+on:
+  push:
+    branches-ignore: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  phpunit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: PHP 8.4 einrichten
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, sqlite3, zip, gd, fileinfo
+          coverage: none
+          tools: composer:v2
+
+      - name: Composer-Cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.composer/cache/files
+          key: composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: composer-
+
+      - name: Ordner anlegen, die nicht im Repo sind
+        run: mkdir -p bootstrap/cache storage/logs storage/framework/cache/data storage/framework/sessions storage/framework/views storage/framework/testing storage/app/public
+
+      - name: Abhängigkeiten installieren
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Tests ausführen
+        run: vendor/bin/phpunit --log-junit junit.xml
+
+      - name: Ergebnis und Fehler als Annotationen melden
+        if: always()
+        run: php ../.github/scripts/junit-annotations.php junit.xml
