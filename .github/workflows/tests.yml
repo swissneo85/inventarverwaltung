@@ -46,6 +46,6 @@ jobs:
       - name: Tests ausführen
         run: vendor/bin/phpunit --log-junit junit.xml
 
-      - name: Fehlgeschlagene Tests als Annotationen melden
-        if: failure()
+      - name: Ergebnis und Fehler als Annotationen melden
+        if: always()
         run: php ../.github/scripts/junit-annotations.php junit.xml

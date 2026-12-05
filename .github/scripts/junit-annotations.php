@@ -1,5 +1,5 @@
 <?php
-// Liest den JUnit-Bericht von PHPUnit und gibt jeden fehlgeschlagenen Test als
+// Liest den JUnit-Bericht von PHPUnit, meldet die Zusammenfassung und jeden fehlgeschlagenen Test als
 // GitHub-Annotation aus (::error). Annotationen sind im öffentlichen Repo auch
 // ohne Anmeldung über die API lesbar, die Job-Logs nicht.
 
@@ -26,4 +26,11 @@ foreach ($xml->xpath('//testcase[failure or error]') as $case) {
     $count++;
 }
 
-echo "$count fehlgeschlagene Tests gemeldet.\n";
+// Zusammenfassung immer melden, damit man auch bei grünem Lauf sieht, wie viel getestet wurde
+$suite = $xml->testsuite[0];
+$summary = sprintf(
+    '%d Tests, %d Assertions, %d Fehlschläge, %d Fehler, %d übersprungen',
+    (int) $suite['tests'], (int) $suite['assertions'], (int) $suite['failures'],
+    (int) $suite['errors'], (int) $suite['skipped']
+);
+echo "::notice title=PHPUnit::{$summary}\n";
