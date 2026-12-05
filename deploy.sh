@@ -9,6 +9,8 @@
 #
 # Aufruf (im Repo-Ordner auf dem PC, z. B. in Git Bash):
 #   ./deploy.sh            normaler Deploy
+#   ./deploy.sh --yes      Deploy ohne Rückfrage «Build fertig?»: wartet stattdessen
+#                          über die GitHub-API, bis der Build des Commits grün ist
 #   ./deploy.sh --backup   nur DB-Backup, kein Deploy
 #   ./deploy.sh --status   nur Zustand anzeigen
 #
@@ -20,12 +22,15 @@ HOST="${DEPLOY_HOST:-inventar}"
 DIR="/opt/inventarverwaltung"      # dort liegt docker-compose.yml auf der VM
 CONTAINER="inventarverwaltung"
 MODE="deploy"
+YES=0
+REPO="swissneo85/inventarverwaltung"
 
 case "${1:-}" in
   "")        ;;
+  -y|--yes)  YES=1 ;;
   --backup)  MODE="backup" ;;
   --status)  MODE="status" ;;
-  -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
   *) echo "Unbekannte Option: $1" >&2; exit 1 ;;
 esac
 
@@ -73,6 +78,22 @@ if command -v gh >/dev/null 2>&1; then
   say "Warte auf GitHub-Build"
   run_id="$(gh run list --workflow docker.yml --branch main --limit 1 --json databaseId -q '.[0].databaseId')"
   gh run watch "$run_id" --exit-status
+elif [[ "$YES" == 1 ]]; then
+  # Ohne gh: Build-Status des aktuellen Commits über die öffentliche GitHub-API abfragen
+  sha="$(git rev-parse HEAD)"
+  say "Warte auf GitHub-Build für ${sha:0:7} (max. 15 Minuten)"
+  for _ in $(seq 1 90); do
+    run="$(curl -fsS "https://api.github.com/repos/$REPO/actions/runs?head_sha=$sha&per_page=1" || true)"
+    st="$(grep -oE '"status": ?"[a-z_]+"' <<<"$run" | head -1 | grep -oE '[a-z_]+"$' | tr -d '"' || true)"
+    co="$(grep -oE '"conclusion": ?"[a-z_]+"' <<<"$run" | head -1 | grep -oE '[a-z_]+"$' | tr -d '"' || true)"
+    if [[ "$st" == "completed" ]]; then
+      [[ "$co" == "success" ]] && { echo "Build grün."; break; }
+      echo "Abbruch: Build ist fehlgeschlagen ($co)." >&2; exit 1
+    fi
+    echo "  Build: ${st:-noch nicht gestartet}"
+    sleep 10
+  done
+  [[ "$st" == "completed" ]] || { echo "Abbruch: Build nach 15 Minuten nicht fertig." >&2; exit 1; }
 else
   echo
   echo "Bitte auf GitHub unter «Actions» prüfen, ob «Build and Push Docker Image»"
