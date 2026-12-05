@@ -22,6 +22,17 @@ class McpHostTest extends McpTestCase
         );
     }
 
+    public function test_mcp_ohne_token_liefert_401_auch_bei_accept_beliebig(): void
+    {
+        $response = $this->call('POST', self::MCP.'/mcp', [], [], [], [
+            'CONTENT_TYPE' => 'application/json',
+            'HTTP_ACCEPT' => '*/*',
+        ], '{"jsonrpc":"2.0","id":1,"method":"ping"}');
+
+        $response->assertUnauthorized();
+        $this->assertStringContainsString('resource_metadata=', (string) $response->headers->get('WWW-Authenticate'));
+    }
+
     public function test_protected_resource_metadata_nennt_genau_mcp_url_mcp(): void
     {
         $this->getJson(self::MCP.'/.well-known/oauth-protected-resource/mcp')
