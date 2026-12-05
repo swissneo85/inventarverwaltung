@@ -349,8 +349,8 @@ Umgesetzt, noch nicht gemergt:
 - Guard `api` (Passport) mit eigenem Modell `McpUser` (gleiche Tabelle und Rechte wie `User`), weil die Traits von Sanctum und Passport nicht in ein Modell passen.
 - DCR nur mit Redirects auf `claude.ai`, `claude.com` und `localhost` (MCP Inspector). Device-Flow aus. Zugriffstoken 1 Stunde, Refresh-Token 90 Tage (rotiert).
 - `/mcp` mit `auth:api`, Sperre für deaktivierte Benutzer, `throttle:mcp` (120 pro Minute und Benutzer, `MCP_RATE_LIMIT`).
-- `trustProxies('*')`: nötig für https hinter NPM. Nebeneffekt: Login-Protokoll und Sperre sehen die echte Client-IP statt der IP des NPM.
-- **Abweichung vom Plan:** Die Passport-Schlüssel stehen nicht in der Compose-Datei. `start.sh` erzeugt sie beim ersten Start in `storage/` (Volume auf der VM) mit Rechten 600. Gehen sie verloren, muss der Konnektor neu verbunden werden.
+- `trustProxies` nur für den NPM (`192.168.10.5`): nötig für https hinter NPM. Nebeneffekt: Login-Protokoll und Sperre sehen die echte Client-IP statt der IP des NPM. Andere Absender können X-Forwarded-For nicht fälschen (Test).
+- **Abweichung vom Plan:** Die Passport-Schlüssel stehen nicht in der Compose-Datei. `start.sh` erzeugt sie beim ersten Start in `storage/` (Volume auf der VM) und setzt bei jedem Start nach dem `chmod -R 777` wieder Besitzer `www-data` und Rechte 600. Gehen sie verloren, muss der Konnektor neu verbunden werden.
 - Neue Einstellungen in der Compose-Datei auf der VM: `MCP_URL=https://inventar-mcp.<Domain>` und `SESSION_SECURE_COOKIE=true`.
 - Tests: Hosts getrennt, 401 mit `WWW-Authenticate`, Metadaten (`resource` = `MCP_URL/mcp`), DCR, Login-Seite (Protokoll, Sperre, deaktiviert), deaktivierter Benutzer mit Token, und der ganze Ablauf DCR → Login → Freigabe → Token mit PKCE → Werkzeugaufruf → Refresh mit Rotation.
 

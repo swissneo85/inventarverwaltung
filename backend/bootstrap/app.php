@@ -31,7 +31,8 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Die App läuft hinter Nginx Proxy Manager (und Nginx im Container).
         // Nötig für https in erzeugten Adressen und die echte Client-IP im Login-Protokoll.
-        $middleware->trustProxies(at: '*');
+        // Vertraut wird nur dem NPM (192.168.10.5); PHP sieht ihn als REMOTE_ADDR.
+        $middleware->trustProxies(at: ['192.168.10.5']);
 
         // Nicht angemeldet auf der Freigabeseite → Login-Seite des MCP-Hosts
         $middleware->redirectGuestsTo(fn () => Route::has('mcp.login') ? route('mcp.login') : null);
