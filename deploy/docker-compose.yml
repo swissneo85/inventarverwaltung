@@ -18,6 +18,9 @@ services:
       - APP_ENV=production
       - APP_DEBUG=false
       - APP_URL=https://inventar.peterb.diskstation.me
+      # MCP-Server für claude.ai: eigene Subdomain (zweiter Proxy-Host im NPM). Leer = MCP aus.
+      - MCP_URL=https://inventar-mcp.<DOMAIN>
+      - SESSION_SECURE_COOKIE=true
       - DB_CONNECTION=sqlite
       - DB_DATABASE=/app/data/database.sqlite
       - SESSION_DRIVER=file

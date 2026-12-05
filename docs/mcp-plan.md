@@ -1,6 +1,6 @@
 # Plan: MCP-Server für die Inventarverwaltung
 
-Stand: 5. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Gebaut sind Schritte 1 und 2 (gemergt) und Schritt 3 (Branch `refactor/actions`, siehe Abschnitt 6).
+Stand: 5. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Gebaut sind Schritte 1 bis 3 (gemergt) und Schritt 4 (Branch `feature/mcp-grundgeruest`, siehe Abschnitt 6).
 
 Adressen in diesem Dokument:
 - `APP_URL`: die bestehende Webseite (`inventar.<Domain>`)
@@ -337,6 +337,22 @@ Umgesetzt, noch nicht gemergt:
 - `SearchItems` kann den Raum **einschliesslich Boxen und Zubehör** durchsuchen (Parameter `roomIncludesContents`). Die API nutzt das nicht; ihr Verhalten ist unverändert.
 - Behoben: `GET /api/dashboard/categories` (HTTP 500, `having()` ohne `GROUP BY` in SQLite) und die Rückfallroute `/{any}` (HTTP 500, fehlende View). Unbekannte Pfade liefern jetzt 404.
 - Bewusst noch nicht gebaut, weil heute keine API sie braucht: `LoanItem` (Schritt 7), `ResizedImage` (Schritt 9), Löschen mit Ziel für den Inhalt und «Zubehör beim Löschen verschieben» (Schritt 8), eigene Actions für Raum anlegen/ändern (heute je eine Zeile, kommen mit Schritt 7).
+
+### Stand Schritt 4 (`feature/mcp-grundgeruest`)
+
+Umgesetzt, noch nicht gemergt:
+- `laravel/passport` 13 und `laravel/mcp` 1.3. Passport-Tabellen als Migrationen (nur neue Tabellen, mit `down()`).
+- Alles nur aktiv, wenn `MCP_URL` gesetzt ist. Routen in `routes/mcp.php`, per `Route::domain()` an den MCP-Host gebunden. Middleware `McpHost`: auf dem MCP-Host nur `/mcp`, `/oauth/*`, `/.well-known/*` (sonst 404, auch `/api`); Adressen werden mit `MCP_URL` gebildet; `X-Frame-Options: DENY`.
+- Nginx im Container: zweiter `server`-Block für den MCP-Host (den Host setzt `start.sh` aus `MCP_URL` ein), dort alles ausser den drei Pfaden 404.
+- Login-Seite `/oauth/login` (Blade, Session nur auf dem MCP-Host) mit derselben Prüfung wie die App: neue Action `Auth/AttemptLogin` (Login-Protokoll, Sperre nach 10 Fehlversuchen in 30 Minuten, deaktivierte Konten). `POST /api/login` nutzt sie ebenfalls, Verhalten unverändert.
+- Freigabeseite «Zugriff erlauben?» (eigene Blade-Seite statt der Vorlage von laravel/mcp, die Tailwind/Vite braucht).
+- Guard `api` (Passport) mit eigenem Modell `McpUser` (gleiche Tabelle und Rechte wie `User`), weil die Traits von Sanctum und Passport nicht in ein Modell passen.
+- DCR nur mit Redirects auf `claude.ai`, `claude.com` und `localhost` (MCP Inspector). Device-Flow aus. Zugriffstoken 1 Stunde, Refresh-Token 90 Tage (rotiert).
+- `/mcp` mit `auth:api`, Sperre für deaktivierte Benutzer, `throttle:mcp` (120 pro Minute und Benutzer, `MCP_RATE_LIMIT`).
+- `trustProxies('*')`: nötig für https hinter NPM. Nebeneffekt: Login-Protokoll und Sperre sehen die echte Client-IP statt der IP des NPM.
+- **Abweichung vom Plan:** Die Passport-Schlüssel stehen nicht in der Compose-Datei. `start.sh` erzeugt sie beim ersten Start in `storage/` (Volume auf der VM) mit Rechten 600. Gehen sie verloren, muss der Konnektor neu verbunden werden.
+- Neue Einstellungen in der Compose-Datei auf der VM: `MCP_URL=https://inventar-mcp.<Domain>` und `SESSION_SECURE_COOKIE=true`.
+- Tests: Hosts getrennt, 401 mit `WWW-Authenticate`, Metadaten (`resource` = `MCP_URL/mcp`), DCR, Login-Seite (Protokoll, Sperre, deaktiviert), deaktivierter Benutzer mit Token, und der ganze Ablauf DCR → Login → Freigabe → Token mit PKCE → Werkzeugaufruf → Refresh mit Rotation.
 
 ### Block «Familien-Webseite» (nach Schritt 3, vor Schritt 4)
 

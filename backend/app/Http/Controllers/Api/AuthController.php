@@ -2,50 +2,29 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Models\User;
-use App\Models\LoginLog;
+use App\Actions\Auth\AttemptLogin;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\ValidationException;
 
 class AuthController extends BaseApiController
 {
     /**
      * Login
      */
-    public function login(Request $request)
+    public function login(Request $request, AttemptLogin $attemptLogin)
     {
         $request->validate([
             'username' => 'required|string',
             'password' => 'required|string',
         ]);
 
-        $ip = $request->ip();
-        $userAgent = $request->userAgent();
-
-        // Prüfen ob IP gesperrt werden sollte (zu viele Fehlversuche)
-        if (LoginLog::isSuspicious($ip, 10, 30)) {
-            return $this->error('Zu viele fehlgeschlagene Login-Versuche. Bitte versuchen Sie es später erneut.', 429);
-        }
-
-        $user = User::where('username', $request->username)->first();
-
-        if (!$user || !Hash::check($request->password, $user->password)) {
-            LoginLog::logFailure($request->username, $ip, $userAgent, 'invalid_credentials');
-            return $this->error('Ungültige Anmeldedaten', 401);
-        }
-
-        if (!$user->active) {
-            LoginLog::logFailure($request->username, $ip, $userAgent, 'account_disabled');
-            return $this->error('Account ist deaktiviert', 403);
-        }
-
-        // Erfolgreicher Login
-        LoginLog::logSuccess($user, $ip, $userAgent);
-        
-        $user->last_login_at = now();
-        $user->save();
+        // Sperre, Login-Protokoll und last_login_at; Fehler kommen als ActionException
+        // im gewohnten Format zurück (429, 401, 403).
+        $user = $attemptLogin->handle(
+            $request->username,
+            $request->password,
+            $request->ip(),
+            $request->userAgent(),
+        );
 
         $token = $user->createToken('auth-token')->plainTextToken;
 

@@ -62,6 +62,16 @@ if [ -n "$APP_URL" ]; then
     echo "APP_URL=${APP_URL}" >> "$ENV_FILE"
 fi
 
+# MCP-Server (eigene Subdomain). Leer = MCP aus.
+sed -i '/^MCP_URL=/d' "$ENV_FILE"
+echo "MCP_URL=${MCP_URL}" >> "$ENV_FILE"
+
+# Session-Cookie der Login-Seite (MCP-Host) nur über https
+if [ -n "$SESSION_SECURE_COOKIE" ]; then
+    sed -i '/^SESSION_SECURE_COOKIE=/d' "$ENV_FILE"
+    echo "SESSION_SECURE_COOKIE=${SESSION_SECURE_COOKIE}" >> "$ENV_FILE"
+fi
+
 # DB Konfiguration in .env sicherstellen
 sed -i '/^DB_CONNECTION=/d' "$ENV_FILE"
 echo "DB_CONNECTION=sqlite" >> "$ENV_FILE"
@@ -108,6 +118,22 @@ else
         php artisan db:seed --force --no-ansi 2>&1 || true
     fi
 fi
+
+# Passport-Schlüssel für OAuth (MCP). Sie liegen in storage/ (Volume) und bleiben erhalten.
+# Gehen sie verloren, muss der Konnektor in claude.ai neu verbunden werden.
+if [ ! -f /var/www/html/storage/oauth-private.key ] || [ ! -f /var/www/html/storage/oauth-public.key ]; then
+    echo "🔑 Erzeuge Passport-Schlüssel..."
+    php artisan passport:keys --force --no-ansi 2>&1 || echo "   ❌ Passport-Schlüssel konnten nicht erzeugt werden"
+fi
+# Passport verlangt Rechte 600/660; das chmod 777 weiter oben würde das sonst verhindern
+chown www-data:www-data /var/www/html/storage/oauth-*.key 2>/dev/null || true
+chmod 600 /var/www/html/storage/oauth-*.key 2>/dev/null || true
+
+# Nginx: Host des MCP-Servers einsetzen (ohne MCP_URL ein Host, den es nicht gibt)
+MCP_HOST=$(printf '%s' "$MCP_URL" | sed -E 's#^[a-zA-Z]+://##; s#[/:].*$##')
+[ -n "$MCP_HOST" ] || MCP_HOST=mcp.invalid
+sed "s/__MCP_HOST__/${MCP_HOST}/" /etc/nginx/default.conf.template > /etc/nginx/http.d/default.conf
+echo "   MCP-Host: ${MCP_HOST}"
 
 # Ensure storage link exists
 php artisan storage:link --force 2>/dev/null || true

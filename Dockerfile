@@ -65,7 +65,7 @@ RUN ln -s /var/www/html/routes /var/www/html/public/routes \
     && ln -s /var/www/html/storage/app/public /var/www/html/public/storage
 
 # Copy configs
-COPY docker/nginx.conf /etc/nginx/http.d/default.conf
+COPY docker/nginx.conf /etc/nginx/default.conf.template
 COPY docker/php-upload.ini /usr/local/etc/php/conf.d/upload.ini
 COPY docker/supervisor.conf /etc/supervisord.conf
 COPY docker/start.sh /start.sh
