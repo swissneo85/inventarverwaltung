@@ -2,8 +2,12 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Boxes\CreateBox;
+use App\Actions\Boxes\DeleteBox;
+use App\Actions\Boxes\MoveBox;
 use App\Models\Box;
 use App\Models\Room;
+use App\Support\IdResolver;
 use Illuminate\Http\Request;
 
 class BoxController extends BaseApiController
@@ -54,7 +58,7 @@ class BoxController extends BaseApiController
     /**
      * Box erstellen
      */
-    public function store(Request $request)
+    public function store(Request $request, CreateBox $create)
     {
         $request->validate([
             'name' => 'required|string|max:255',
@@ -67,16 +71,10 @@ class BoxController extends BaseApiController
             'sort_order' => 'nullable|integer',
         ]);
 
-        $box = Box::create($request->only([
+        $box = $create->handle($request->only([
             'name', 'description', 'room_id', 'is_in_inbox',
             'location_detail', 'box_type', 'image', 'sort_order'
         ]));
-
-        // Wenn kein Raum zugeordnet, automatisch in Inbox
-        if (!$request->room_id && !$request->is_in_inbox) {
-            $box->is_in_inbox = true;
-            $box->save();
-        }
 
         return $this->success($box->load('room'), 'Box erstellt', 201);
     }
@@ -86,7 +84,7 @@ class BoxController extends BaseApiController
      */
     public function show(Request $request, $id)
     {
-        $box = Box::findByDisplayId($id) ?? Box::find($id);
+        $box = IdResolver::box($id);
         
         if (!$box) {
             return $this->error('Box nicht gefunden', 404);
@@ -132,25 +130,15 @@ class BoxController extends BaseApiController
     /**
      * Box löschen
      */
-    public function destroy(Request $request, $id)
+    public function destroy(Request $request, DeleteBox $delete, $id)
     {
         $box = Box::find($id);
-        
+
         if (!$box) {
             return $this->error('Box nicht gefunden', 404);
         }
 
-        // Alle Items zählen (inkl. archivierte), damit keine archivierten Items ohne Kontext verloren gehen
-        $itemsCount = $box->items()->count();
-
-        if ($itemsCount > 0) {
-            return $this->error(
-                "Box ist nicht leer – bitte zuerst Inhalt verschieben oder entfernen. ({$itemsCount} Items vorhanden)",
-                400
-            );
-        }
-
-        $box->delete();
+        $delete->handle($box);
 
         return $this->success(null, 'Box gelöscht');
     }
@@ -158,10 +146,10 @@ class BoxController extends BaseApiController
     /**
      * Box einem Raum zuweisen
      */
-    public function assignToRoom(Request $request, $id)
+    public function assignToRoom(Request $request, MoveBox $move, $id)
     {
         $box = Box::find($id);
-        
+
         if (!$box) {
             return $this->error('Box nicht gefunden', 404);
         }
@@ -170,9 +158,7 @@ class BoxController extends BaseApiController
             'room_id' => 'required|exists:rooms,id',
         ]);
 
-        $box->room_id = $request->room_id;
-        $box->is_in_inbox = false;
-        $box->save();
+        $move->toRoom($box, Room::find($request->room_id));
 
         return $this->success($box->load('room'), 'Box zugewiesen');
     }
@@ -180,17 +166,15 @@ class BoxController extends BaseApiController
     /**
      * Box in Inbox verschieben
      */
-    public function moveToInbox(Request $request, $id)
+    public function moveToInbox(Request $request, MoveBox $move, $id)
     {
         $box = Box::find($id);
-        
+
         if (!$box) {
             return $this->error('Box nicht gefunden', 404);
         }
 
-        $box->room_id = null;
-        $box->is_in_inbox = true;
-        $box->save();
+        $move->toInbox($box);
 
         return $this->success($box, 'Box in Inbox verschoben');
     }

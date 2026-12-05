@@ -121,8 +121,9 @@ class DashboardController extends BaseApiController
      */
     public function categoryDistribution(Request $request)
     {
+        // whereHas statt having(): SQLite erlaubt HAVING nur mit GROUP BY (war HTTP 500)
         $distribution = Category::withCount('items')
-            ->having('items_count', '>', 0)
+            ->whereHas('items')
             ->orderBy('items_count', 'desc')
             ->get();
 

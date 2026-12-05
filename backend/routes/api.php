@@ -94,9 +94,7 @@ Route::middleware('auth:sanctum')->group(function () {
             ->orderBy('name')
             ->get();
 
-        if (!$request->user()->canViewKaufpreis()) {
-            $items->each->makeHidden('purchase_price');
-        }
+        \App\Support\ItemPresenter::hidePriceFor($request->user(), $items);
 
         return response()->json(['success' => true, 'data' => $items]);
     });
