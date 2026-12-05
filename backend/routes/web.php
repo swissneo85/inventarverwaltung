@@ -7,8 +7,9 @@ use Illuminate\Support\Facades\Route;
 | Web Routes
 |--------------------------------------------------------------------------
 |
-| Diese Routes sind für die Frontend-Anwendung.
-| Die Vue.js App wird über / ausgeliefert.
+| Die Vue-App (index.html) liefert Nginx direkt aus, nicht Laravel.
+| Laravel bekommt nur /api und *.php. Es gibt deshalb absichtlich keine
+| Rückfallroute: Unbekannte Pfade beantwortet Laravel mit 404.
 |
 */
 
@@ -16,8 +17,3 @@ use Illuminate\Support\Facades\Route;
 Route::get('/health', function () {
     return response()->json(['status' => 'ok', 'timestamp' => now()]);
 });
-
-// SPA Fallback - alle Routes gehen zur Vue App
-Route::get('/{any}', function () {
-    return view('app');
-})->where('any', '.*');
