@@ -217,7 +217,8 @@ Ablauf:
 **Entschieden: neue Rolle `erfasser`** für die Kinder:
 - darf alles **lesen** wie `viewer` (Kategorie-Rechte gelten weiter)
 - darf **nur** über «Schnell erfassen» neue Gegenstände in die Inbox legen und Fotos an **eigene, noch in der Inbox liegende** Schnellerfassungen anhängen
-- darf sonst nichts ändern, auch nicht die eigenen Einträge bearbeiten oder einsortieren
+- darf Gegenstände und Boxen **verschieben** (in eine Box, in einen Raum, als Zubehör, in die Inbox; Entscheid 8, siehe Block «Familien-Webseite» 3a)
+- darf sonst nichts ändern, auch nicht die eigenen Einträge bearbeiten oder löschen
 - Dafür bekommt `items` eine neue Spalte `created_by` (Benutzer-ID), damit «eigene Schnellerfassung» prüfbar ist. Sie ist auch sonst nützlich: «Wer hat das erfasst?»
 - Die Rolle in `users.role` erweitern: eine Migration wie `2026_08_19_000001_fix_role_enum_editor_value` (SQLite-Spalte neu aufbauen), mit funktionierendem `down()`.
 - Den bestehenden Benutzer der Kinder von `viewer` auf `erfasser` umstellen. Das ist eine Datenänderung in Produktion und geschieht erst nach Peters OK, in der App unter «Benutzer» und nicht per Migration.
@@ -322,7 +323,7 @@ Jeder Schritt bekommt einen eigenen Branch, wird von Peter geprüft und danach g
 | 9 | Imagick/HEIC ins Dockerfile, `ResizedImage`, `fotos-anzeigen`; mit echten Handyfotos in claude.ai testen (Grösse, Anzahl) | `feature/mcp-fotos` | gering (Image grösser) |
 | 10 | Upload-Link: Tabelle, Werkzeug, Seite `/u/{token}` (mehrmals in 15 Minuten, bis 10 Dateien), Scheduler fürs Aufräumen | `feature/upload-link` | gering, Migration |
 | 11 | **Fotos und Dokumente nur mit Anmeldung** (Abschnitt 3.4): signierte Links, `/storage` sperren, Frontend anpassen | `feature/dateien-geschuetzt` | mittel (alle Bilder der App betroffen) |
-| 12 | Rolle `erfasser` (Migration Rollenspalte, Spalte `items.created_by`), Endpunkte `POST /api/items/quick` und `…/quick/{id}/images`, Seite «Schnell erfassen» mit «Nächster Gegenstand» | `feature/schnell-erfassen` | gering, Migration, **Snapshot** |
+| 12 | Rolle `erfasser` (Migration Rollenspalte, Spalte `items.created_by`), Verschiebe-Endpunkte für `erfasser` freigeben (Entscheid 8), Endpunkte `POST /api/items/quick` und `…/quick/{id}/images`, Seite «Schnell erfassen» mit «Nächster Gegenstand» | `feature/schnell-erfassen` | gering, Migration, **Snapshot** |
 | 13 | Inbox-Abarbeitung mit Claude im Alltag erproben, Texte der Werkzeuge nachschärfen, ggf. MCP-Prompt «Inbox abarbeiten» | `feature/mcp-feinschliff` | keines |
 
 Schritte 9 bis 12 sind unabhängig von 7 und 8 und können vorgezogen werden, 11 muss aber vor 12 kommen. Nach Schritt 6 ist der Konnektor schon nützlich (Suchen per Claude).
@@ -356,19 +357,19 @@ Heute: Verschieben geht nur über «Bearbeiten» (Formular) oder in der Inbox. A
   - Knopf **«Gegenstand hineinlegen»**: Gegenstand suchen oder scannen, er landet in dieser Box. Das ist der häufigste Fall («ich stehe vor der Kiste»).
   - In der Inhaltsliste Mehrfachauswahl (Häkchen) und Knopf **«In andere Box verschieben»** für die gewählten Gegenstände.
 - Backend: Einzelne Gegenstände nutzen das bestehende `POST /api/items/{id}/assign-box`. Für die Mehrfachauswahl neu `POST /api/items/move` (`item_ids[]`, max. 50, und `box_id` | `room_id` | `inbox`), in einer Transaktion über `MoveItem`. Derselbe Endpunkt dient später dem MCP-Werkzeug `gegenstaende-verschieben`.
-- Rechte: wie heute nur `editor` und `admin`. Für `viewer` ist der Knopf ausgeblendet (siehe offene Frage 6).
+- Rechte (Entscheid 8): `editor` und `admin`, künftig auch `erfasser`. Für `viewer` ist der Knopf ausgeblendet. Da es die Rolle `erfasser` erst ab Schritt 12 gibt, gilt in 3a zuerst `editor`/`admin`. In Schritt 12 bekommt `erfasser` die Verschiebe-Endpunkte (`assign-box`, `assign-room`, `assign-item`, `move-to-inbox`, `POST /api/items/move`, Box `assign-room`) in einer eigenen Routengruppe `role:admin,editor,erfasser`. Bearbeiten (`PUT/PATCH`) und Löschen bleiben gesperrt; Tests prüfen beides.
 - Tests: Feature-Tests für `POST /api/items/move` (Normalfall, gemischte Ziele abgelehnt, mehr als 50, unbekannte IDs, viewer 403, Kategorie-Rechte, alles oder nichts bei Fehler).
 
 #### 3b QR-Etiketten für Boxen drucken (`feature/qr-etiketten`)
 
 Heute: Boxen haben ein Feld `qr_token` (zufällig, 32 Zeichen). Der QR-Code enthält `APP_URL/scan/{token}`. In der Webseite gibt es keinen Knopf, um ihn zu erzeugen oder zu drucken (der Endpunkt `POST /api/boxes/{id}/qr-code` wird vom Frontend nicht benutzt).
 
-- Neuer Inhalt des QR-Codes: die Anzeige-ID **`B{id}`** statt des Tokens. Sie ist kurz, ändert sich nie, steht auch lesbar auf dem Etikett und funktioniert mit der manuellen Eingabe. Vorschlag: als Adresse `APP_URL/scan/B12`, damit auch die normale Handykamera (ohne die App zu öffnen) direkt zur Box springt. Siehe offene Frage 7.
+- Neuer Inhalt des QR-Codes: die Anzeige-ID **`B{id}`** statt des Tokens, **nur der Text `B12`, ohne Domain** (Entscheid 9: ein Domainwechsel kann vorkommen). Sie ist kurz, ändert sich nie, steht auch lesbar auf dem Etikett und funktioniert mit der manuellen Eingabe. Gescannt wird in der App (Scan-Seite bzw. Knopf «Box scannen»); die normale Handykamera zeigt nur den Text an, das ist so gewollt.
 - Neue Seite **«Etiketten drucken»** (`/boxes/etiketten`, Link auf der Boxenliste und auf der Boxseite):
-  - Boxen auswählen: einzelne Häkchen, «alle im Raum …» oder «nur Boxen ohne gedrucktes Etikett»
+  - Boxen auswählen: einzelne Häkchen oder «alle im Raum …»
   - Vorschau als Raster, Drucken über den Browser (`window.print()`, eigenes `@media print`-CSS, keine PDF-Bibliothek)
   - Etikett: QR-Code, gross `B12`, darunter Name und Raum
-  - Format: A4-Bogen mit Klebeetiketten (z. B. 3 × 8) als Standard, siehe offene Frage 8
+  - Format (Entscheid 10): **normales A4-Papier zum Ausschneiden**. Feste Kästchen (z. B. 3 Spalten, ca. 6 × 6 cm) mit gestrichelter Schnittlinie, Ränder so, dass jeder Drucker sie druckt; kein Kästchen über einen Seitenumbruch (`break-inside: avoid`). Masse als CSS-Variablen, damit später ein Klebeetiketten-Bogen oder ein Etikettendrucker nur ein weiteres Layout ist.
 - QR-Code als SVG vom Backend (`simple-qrcode` ist schon installiert): `GET /api/boxes/labels?ids[]=…` liefert pro Box `display_id`, Name, Raum und das SVG. Kein Speichern in der Datenbank nötig, kein `qr_token`.
 - Bestehende Token-QR-Codes bleiben gültig (falls schon welche gedruckt wurden, siehe 3c).
 - Später gleich für Gegenstände (`I{id}`) und Räume (`R{id}`) möglich, aber nicht in diesem Schritt.
@@ -385,7 +386,7 @@ Befund im Code (`frontend/src/views/Scan.vue`), noch nicht auf dem Handy nachges
 5. Im Kommentar steht eine echte Domain; das Repo ist öffentlich. Entfernen.
 
 Umbau:
-- Eine Funktion `resolveScan(text)` für Kamera, manuelle Eingabe und Adresse `/scan/:code`: erkennt `I12`/`B12`/`R12`, Adressen der eigenen App (`…/scan/B12`, `…/boxes/12`), sonst Token → `POST /api/scan`. Fremde Adressen werden **nicht** geöffnet, nur angezeigt.
+- Eine Funktion `resolveScan(text)` für Kamera, manuelle Eingabe und Adresse `/scan/:code`: erkennt `I12`/`B12`/`R12` (Format der neuen Etiketten), Adressen der eigenen App (alte Codes `…/scan/{token}`, `…/boxes/12`), sonst Token → `POST /api/scan`. Fremde Adressen werden **nicht** geöffnet, nur angezeigt.
 - Route-Parameter mit `watch` beobachten statt nur in `onMounted`.
 - Nach dem Scan einer Box direkt die Boxseite öffnen, mit dem Knopf «Gegenstand hineinlegen» (3a) oben. Nach dem Scan eines Gegenstands die Gegenstandsseite mit «In Box verschieben».
 - «Letzte Scans» wirklich füllen oder streichen (Vorschlag: streichen, hält die Seite einfach).
@@ -408,6 +409,9 @@ Reihenfolge: **3c zuerst** (kleinster Schritt, macht Scannen überhaupt erst bra
 | 5 | Kinder | dürfen erfassen, mit eigener Rolle `erfasser`, die nur in die Inbox erfassen darf |
 | 6 | Zubehör beim Löschen | an den Ort des gelöschten Gegenstands verschieben |
 | 7 | Dateien öffentlich | Fotos und Dokumente nur noch mit Anmeldung, eigener Schritt vor «Schnell erfassen» |
+| 8 | Verschieben für die Kinder (3a) | Ja: Rolle `erfasser` darf Gegenstände und Boxen verschieben, aber nicht bearbeiten oder löschen |
+| 9 | Inhalt des QR-Codes (3b) | Nur `B12`, ohne Domain (ein Domainwechsel kann vorkommen). Gescannt wird in der App. |
+| 10 | Etikettenformat (3b) | Drucker noch offen, Etiketten heute von Hand. Druckseite für normales Papier zum Ausschneiden; Etikettenformat später |
 
 ### Noch offen
 
@@ -416,9 +420,7 @@ Reihenfolge: **3c zuerst** (kleinster Schritt, macht Scannen überhaupt erst bra
 3. **Mehrere Benutzer:** Soll sich nur Peter verbinden, oder auch weitere Familienmitglieder mit eigenem Konnektor? Technisch geht beides. Jeder sieht dann gemäss eigener Rolle.
 4. **Scheduler im Container:** Für das Aufräumen der Upload-Links und verfallener OAuth-Tokens braucht es `schedule:work` in supervisord. Ist das in Ordnung?
 5. **VPN-Netz:** Welcher Adressbereich gehört in die Access-Lists für «VPN»? Das trägt Peter im NPM ein, es gehört nicht ins Repo.
-6. **Verschieben für die Kinder (3a):** Dürfen Kinder Gegenstände in eine andere Box legen? Heute dürfen das nur `editor` und `admin`. Möglich wäre, der Rolle `erfasser` (Schritt 12) zusätzlich «verschieben» zu erlauben, aber nicht bearbeiten oder löschen. Vorschlag: ja, weil Aufräumen genau das ist, was die Kinder tun.
-7. **Inhalt des QR-Codes (3b):** nur `B12` (unabhängig von der Domain, aber die normale Handykamera öffnet dann nichts) oder `APP_URL/scan/B12` (Handykamera springt direkt in die App, Etiketten müssen bei einem Domainwechsel neu gedruckt werden)? Vorschlag: die Adresse.
-8. **Etikettenformat (3b):** Welche Etiketten bzw. welcher Drucker? A4-Bogen (z. B. Avery 3 × 8) oder ein Etikettendrucker (z. B. Brother, 62 mm Rolle)? Wurden schon Token-QR-Codes gedruckt und aufgeklebt?
+6. **Etikettendrucker (3b):** Welcher Drucker bzw. welche Klebeetiketten? Erst entscheiden, wenn die Papier-Version im Alltag läuft.
 
 ---
 
