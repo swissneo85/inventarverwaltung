@@ -233,7 +233,7 @@ Am Handy, ausgehend von einer beliebigen Seite:
 **Backend**
 - `items.qr_token` und `boxes.qr_token` (je 64 Zeichen, eindeutig). Räume haben keinen QR-Token. `boxes.nfc_code` existiert, wird aber nirgends genutzt.
 - `POST /items/{id}/qr-code` und `POST /boxes/{id}/qr-code` erzeugen einen **neuen** Zufalls-Token (32 Zeichen) und liefern das QR-Bild als PNG/Base64 (Paket `simplesoftwareio/simple-qrcode`). Achtung: Jeder Aufruf ersetzt den alten Token, ein bereits gedrucktes Etikett wird damit ungültig.
-- Der QR-Code enthält die URL `APP_URL/scan/{token}`, in Produktion also `https://inventar.peterb.diskstation.me/scan/{token}`.
+- Der QR-Code enthält die URL `APP_URL/scan/{token}` (`APP_URL` aus der Compose-Datei auf der VM).
 - `POST /api/scan` mit `{token}` findet den Gegenstand oder die Box zum Token.
 
 **Frontend: `Scan.vue`** (Route `/scan/:token?`, in der unteren Handy-Leiste prominent)
@@ -259,7 +259,7 @@ Aus dem Code abgeleitet, nicht im Browser getestet:
 
 ## 6. Zahlen aus der Produktiv-DB
 
-Abgefragt am 5. Dezember 2026 per `ssh inventar` mit `SELECT`-Abfragen auf `/app/data/database.sqlite`.
+Abgefragt am 5. Dezember 2026 mit `SELECT`-Abfragen auf `/app/data/database.sqlite`.
 
 | Was | Anzahl |
 |---|---|
