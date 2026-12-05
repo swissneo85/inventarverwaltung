@@ -42,4 +42,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions) {
         // Fachliche Fehler aus Actions sind keine Störungen, nicht ins Log schreiben.
         $exceptions->dontReport(ActionException::class);
+
+        // /mcp antwortet immer als JSON: ohne Token 401 (mit WWW-Authenticate) statt
+        // Weiterleitung zur Login-Seite, auch wenn der Client kein Accept: application/json schickt.
+        $exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('mcp') || $request->expectsJson());
     })->create();
