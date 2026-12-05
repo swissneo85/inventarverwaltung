@@ -3,6 +3,7 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use App\Actions\ActionException;
 use App\Http\Middleware\CheckRole;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -20,5 +21,6 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->api();
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        // Fachliche Fehler aus Actions sind keine Störungen, nicht ins Log schreiben.
+        $exceptions->dontReport(ActionException::class);
     })->create();

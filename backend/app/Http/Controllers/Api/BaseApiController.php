@@ -3,9 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Item;
-use Illuminate\Support\Str;
-use SimpleSoftwareIO\QrCode\Facades\QrCode;
+use App\Support\ItemPresenter;
 
 class BaseApiController extends Controller
 {
@@ -22,7 +20,7 @@ class BaseApiController extends Controller
     }
 
     /**
-     * Fehler-Antwort
+     * Fehler-Antwort (gleiches Format wie App\Actions\ActionException)
      */
     protected function error(string $message = 'Fehler', int $code = 400, $errors = null)
     {
@@ -34,20 +32,10 @@ class BaseApiController extends Controller
     }
 
     /**
-     * Entfernt das Kaufpreis-Feld aus Item-Daten, wenn der eingeloggte Benutzer
-     * keine Berechtigung zum Sehen des Kaufpreises hat (siehe User::canViewKaufpreis()).
-     * Das Feld wird komplett aus der Response entfernt (nicht auf null gesetzt).
+     * Entfernt den Kaufpreis, wenn der eingeloggte Benutzer ihn nicht sehen darf.
      */
     protected function hidePriceIfNeeded(mixed $data): void
     {
-        if (auth()->user()->canViewKaufpreis()) return;
-
-        if ($data instanceof \Illuminate\Pagination\LengthAwarePaginator) {
-            $data->getCollection()->each->makeHidden('purchase_price');
-        } elseif ($data instanceof \Illuminate\Support\Collection) {
-            $data->each->makeHidden('purchase_price');
-        } elseif ($data instanceof Item) {
-            $data->makeHidden('purchase_price');
-        }
+        ItemPresenter::hidePriceFor(auth()->user(), $data);
     }
 }

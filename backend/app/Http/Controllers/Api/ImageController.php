@@ -2,13 +2,12 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Images\StoreImage;
 use App\Models\Box;
 use App\Models\Item;
 use App\Models\ItemImage;
 use App\Models\Room;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Storage;
 
 class ImageController extends BaseApiController
 {
@@ -29,37 +28,9 @@ class ImageController extends BaseApiController
             return $this->error('Nicht gefunden', 404);
         }
 
-        $r->validate([
-            'image' => 'required|file|mimes:jpeg,jpg,png,gif,webp,heic,heif|max:15360',
-        ]);
+        $r->validate(StoreImage::RULES);
 
-        $file = $r->file('image');
-
-        // Endung aus dem tatsächlichen Dateiinhalt ableiten (nicht vom Client-Dateinamen),
-        // damit eine hochgeladene Datei nicht unter einer vom Client vorgegebenen,
-        // potentiell ausführbaren Endung (z. B. .php) gespeichert werden kann.
-        $allowedExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif'];
-        $ext = strtolower((string) $file->guessExtension());
-        if (!in_array($ext, $allowedExtensions, true)) {
-            return $this->error('Ungültiger Dateityp', 422);
-        }
-
-        $uuid = Str::uuid()->toString();
-        $path = 'images/' . $uuid . '.' . $ext;
-
-        Storage::disk('public')->putFileAs('images', $file, $uuid . '.' . $ext);
-
-        $maxOrder = $model->images()->max('sort_order') ?? -1;
-
-        $image = $model->images()->create([
-            'imageable_type' => get_class($model),
-            'imageable_id'   => $model->id,
-            'filename'       => $file->getClientOriginalName(),
-            'path'           => $path,
-            'mime_type'      => $file->getMimeType(),
-            'size'           => $file->getSize(),
-            'sort_order'     => $maxOrder + 1,
-        ]);
+        $image = app(StoreImage::class)->handle($model, $r->file('image'));
 
         return $this->success($image, 'Bild hochgeladen', 201);
     }

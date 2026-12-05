@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Rooms\DeleteRoom;
 use App\Models\Room;
-use App\Models\Item;
-use App\Models\Box;
+use App\Support\IdResolver;
 use Illuminate\Http\Request;
 
 class RoomController extends BaseApiController
@@ -49,15 +49,10 @@ class RoomController extends BaseApiController
      */
     public function show(Request $request, $id)
     {
-        $room = Room::findByDisplayId($id) ?? Room::find($id);
-        
+        $room = IdResolver::room($id);
+
         if (!$room) {
             return $this->error('Raum nicht gefunden', 404);
-        }
-
-        // Prüfen ob Benutzer Zugriff hat
-        if (!$request->user()->isAdmin()) {
-            // Regular users can see rooms, but items will be filtered elsewhere
         }
 
         $room->load(['boxes', 'items']);
@@ -97,23 +92,15 @@ class RoomController extends BaseApiController
     /**
      * Raum löschen
      */
-    public function destroy(Request $request, $id)
+    public function destroy(Request $request, DeleteRoom $delete, $id)
     {
         $room = Room::find($id);
-        
+
         if (!$room) {
             return $this->error('Raum nicht gefunden', 404);
         }
 
-        // Prüfen ob Items oder Boxen im Raum sind
-        $itemsCount = $room->items()->count();
-        $boxesCount = $room->boxes()->count();
-        
-        if ($itemsCount > 0 || $boxesCount > 0) {
-            return $this->error("Raum kann nicht gelöscht werden. Enthält {$itemsCount} Items und {$boxesCount} Boxen.", 400);
-        }
-
-        $room->delete();
+        $delete->handle($room);
 
         return $this->success(null, 'Raum gelöscht');
     }
