@@ -23,6 +23,7 @@
         <env name="APP_KEY" value="base64:ohffgLT3DxR9cG/uSGHvCm8Tnp9FyVouzLu4vE0gbyM=" force="true"/>
         <env name="APP_ENV" value="testing" force="true"/>
         <env name="APP_URL" value="http://localhost" force="true"/>
+        <env name="MCP_URL" value="http://inventar-mcp.test" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="CACHE_STORE" value="array" force="true"/>
