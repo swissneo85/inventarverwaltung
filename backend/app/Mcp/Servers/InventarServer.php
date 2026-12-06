@@ -34,6 +34,7 @@ use App\Mcp\Tools\RaumAnlegen;
 use App\Mcp\Tools\RaumAnzeigen;
 use App\Mcp\Tools\RaumLoeschen;
 use App\Mcp\Tools\RaumUmbenennen;
+use App\Mcp\Tools\UploadLinkErstellen;
 use App\Mcp\Tools\ZubehoerZuordnen;
 use Laravel\Mcp\Server;
 use Laravel\Mcp\Server\Attributes\Instructions;
@@ -41,7 +42,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Attributes\Version;
 
 #[Name('Inventar')]
-#[Version('0.5.0')]
+#[Version('0.6.0')]
 #[Instructions(<<<'MD'
     Inventarverwaltung einer Familie: Gegenstände liegen lose in einem Raum, in einer Box
     oder gehören als Zubehör zu einem anderen Gegenstand. Neue Gegenstände ohne Ort liegen in der Inbox.
@@ -91,6 +92,7 @@ class InventarServer extends Server
         RaumUmbenennen::class,
         KategorieAnlegen::class,
         PersonAnlegen::class,
+        UploadLinkErstellen::class,
 
         // Massenänderungen (editor, admin; destruktiv markiert)
         GegenstaendeVerschieben::class,

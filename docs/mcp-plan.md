@@ -1,6 +1,6 @@
 # Plan: MCP-Server für die Inventarverwaltung
 
-Stand: 6. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Schritte 1 bis 6 sind gemergt und in Betrieb. Schritt 7 liegt auf dem Branch `feature/mcp-schreiben`, Schritt 8 darauf aufbauend auf `feature/mcp-loeschen`, Schritt 9 auf `feature/mcp-fotos`, siehe Abschnitt 6.
+Stand: 6. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Schritte 1 bis 6 sind gemergt und in Betrieb. Schritt 7 liegt auf dem Branch `feature/mcp-schreiben`, Schritt 8 darauf aufbauend auf `feature/mcp-loeschen`, Schritt 9 auf `feature/mcp-fotos`, Schritt 10 auf `feature/upload-link` (jeweils aufeinander aufbauend), siehe Abschnitt 6.
 
 Adressen in diesem Dokument:
 - `APP_URL`: die bestehende Webseite (`inventar.<Domain>`)
@@ -402,6 +402,19 @@ Umgesetzt, noch nicht gemergt:
 - Werkzeug `fotos-anzeigen` (alle Rollen, nur lesend, Kategorie-Rechte): `gegenstand`, `max` (Standard 3, höchstens 6), `ab` (blättern), `groesse` (`klein`/`mittel`). Antwort: eine Textzeile mit Foto-IDs und «Weitere mit ab=…», dann die Bilder. Fehlt eine Datei, steht das im Text, die übrigen Bilder kommen trotzdem. Die Beschreibung nennt «Wie sieht I57 aus?» (Entscheid 13).
 - CI (`tests.yml`) installiert zusätzlich `imagick`; dort laufen die Tests über Imagick, lokal über GD.
 - **Noch offen:** mit echten Handyfotos (HEIC vom iPhone, hochkant) in claude.ai prüfen, ob 3 × 1024 px gut durchgehen und die Drehung stimmt.
+
+### Stand Schritt 10 (`feature/upload-link`, baut auf Schritt 9 auf)
+
+Umgesetzt, noch nicht gemergt. **Migration (neue Tabelle `upload_links`): vor dem Deploy Proxmox-Snapshot.**
+- Tabelle `upload_links` wie in 3.1 (Token nur als SHA-256), Fremdschlüssel auf Gegenstand und Benutzer mit `cascadeOnDelete`, `down()` löscht die Tabelle.
+- Werkzeug `upload-link-erstellen` (ab `editor`): Link `APP_URL/u/{token}` (43 Zeichen, 32 Zufallsbyte), 15 Minuten, mehrmals, bis 10 Dateien.
+- Seite `/u/{token}` (Blade, ohne Anmeldung, CSRF, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, `noindex`, `X-Frame-Options: DENY`): Auswahl Foto / Rechnung / Anleitung / Garantieschein, mehrere Dateien, je höchstens 15 MB. Fotos über `StoreImage`, Dokumente über `StoreDocument`. Die Plätze werden atomar reserviert; fehlgeschlagene Dateien zählen nicht.
+- Der Link gilt nicht mehr, wenn er abgelaufen oder aufgebraucht ist, der Gegenstand gelöscht wurde oder der Benutzer deaktiviert bzw. nicht mehr `editor`/`admin` ist (Antwort 410).
+- Rate-Limit 30 Aufrufe pro Minute und IP. Auf dem MCP-Host gibt es `/u` nicht.
+- `docker/nginx.conf`: `location ^~ /u/` an PHP.
+- Scheduler (Entscheid 12): `schedule:work` als `www-data` in supervisord. Neu geplant: `upload-links:prune` (stündlich, löscht Links, die seit mehr als einem Tag abgelaufen sind) und `passport:purge` (täglich 04:30). **Nebenwirkung:** Die schon vorhandenen Einträge `cache:clear` (03:00) und `auth:clear-resets` (04:00) liefen bisher nie und laufen ab jetzt. `cache:clear` leert dabei auch Rate-Limits und die Login-Sperre.
+- **Erreichbarkeit:** Die Seite liegt auf `APP_URL`, also hinter der Access-List «Heimnetz und VPN». Am Handy funktioniert der Link nur im WLAN zu Hause oder mit VPN.
+- Tests: Werkzeug, Seite, Header, mehrmaliges Hochladen bis zur Grenze, zu viele Dateien, PDF als Dokument, falscher Dateityp, deaktivierter/herabgestufter Benutzer, gelöschter Gegenstand, MCP-Host, Aufräumen, Scheduler.
 
 ### Block «Familien-Webseite» (nach Schritt 3, vor Schritt 4)
 
