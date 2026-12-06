@@ -596,7 +596,11 @@ class FotoVonUrlTest extends McpTestCase
     public function test_mehrere_zaehlen_als_ein_upload(): void
     {
         $this->freezeTime();
-        $items = Item::factory()->count(12)->sequence(fn ($s) => ['name' => 'Shelly '.$s->index])->create();
+        $items = collect(range(1, 12))->map(function (int $i) {
+            fake()->unique(true); // ItemFactory hat nur 8 eindeutige Namen
+
+            return Item::factory()->create(['name' => "Shelly {$i}"]);
+        });
         $editor = $this->mcpUser('editor');
         $this->bildUnter('https://bilder.example.ch/a.png', self::png(20, 20));
 
