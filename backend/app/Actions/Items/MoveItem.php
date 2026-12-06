@@ -3,6 +3,7 @@
 namespace App\Actions\Items;
 
 use App\Actions\ActionException;
+use App\Actions\Ziel;
 use App\Models\Box;
 use App\Models\Item;
 use App\Models\Room;
@@ -34,6 +35,15 @@ class MoveItem
         $item->moveToInbox();
 
         return $item;
+    }
+
+    public function toZiel(Item $item, Ziel $ziel): Item
+    {
+        return match (true) {
+            $ziel->box !== null => $this->toBox($item, $ziel->box),
+            $ziel->raum !== null => $this->toRoom($item, $ziel->raum),
+            default => $this->toInbox($item),
+        };
     }
 
     /** Als Zubehör an $parent hängen. Verhindert Selbstbezug und Zirkel. */
