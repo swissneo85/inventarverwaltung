@@ -68,6 +68,7 @@
                 <span v-else class="thumb-ph">{{ item.display_id || 'I' + item.id }}</span>
               </div>
               <div class="item-details">
+                <span class="item-nr">{{ item.display_id || 'I' + item.id }}</span>
                 <h3>{{ item.name }}</h3>
                 <p v-if="item.category">{{ item.category.name }}</p>
               </div>
@@ -139,6 +140,7 @@
                 <span v-else class="thumb-ph">B{{ box.id }}</span>
               </div>
               <div class="item-details">
+                <span class="item-nr">{{ box.display_id || 'B' + box.id }}</span>
                 <h3>{{ box.name }}</h3>
                 <p>{{ box.items_count || 0 }} Items</p>
               </div>
@@ -681,6 +683,7 @@ async function assignBox(box) {
 
 .item-details {
   min-width: 0;
+  .item-nr { display: block; font-size: 0.75rem; font-weight: 600; color: #3b82f6; }
   h3 { font-size: 1rem; font-weight: 600; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   p { font-size: 0.875rem; color: #6b7280; margin: 0; }
 }
