@@ -1,6 +1,6 @@
 # Plan: MCP-Server für die Inventarverwaltung
 
-Stand: 5. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Gebaut sind Schritte 1 bis 3 (gemergt), Schritt 4 (Branch `feature/mcp-grundgeruest`) und Schritt 6 (Branch `feature/mcp-lesen`), siehe Abschnitt 6.
+Stand: 6. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Schritte 1 bis 6 sind gemergt und in Betrieb. Schritt 7 liegt auf dem Branch `feature/mcp-schreiben`, siehe Abschnitt 6.
 
 Adressen in diesem Dokument:
 - `APP_URL`: die bestehende Webseite (`inventar.<Domain>`)
@@ -330,7 +330,7 @@ Schritte 9 bis 12 sind unabhängig von 7 und 8 und können vorgezogen werden, 11
 
 ### Stand Schritt 3 (`refactor/actions`)
 
-Umgesetzt, noch nicht gemergt:
+Umgesetzt und gemergt:
 - Actions: `Items/SearchItems`, `CreateItem`, `UpdateItem`, `MoveItem`, `DeleteItem`; `Boxes/CreateBox`, `MoveBox`, `DeleteBox`; `Rooms/DeleteRoom`; `Images/StoreImage`; `Documents/StoreDocument`.
 - Support: `ItemRules`, `ItemPresenter` (Kaufpreis), `IdResolver` (Zahl und `I42`/`B10`/`R3`; Namen kommen in Schritt 6).
 - Fachliche Fehler werfen `App\Actions\ActionException` (Text + HTTP-Status). Die API gibt sie im bisherigen Format aus, die MCP-Werkzeuge melden den Text an Claude.
@@ -340,7 +340,7 @@ Umgesetzt, noch nicht gemergt:
 
 ### Stand Schritt 4 (`feature/mcp-grundgeruest`)
 
-Umgesetzt, noch nicht gemergt:
+Umgesetzt und gemergt:
 - `laravel/passport` 13 und `laravel/mcp` 1.3. Passport-Tabellen als Migrationen (nur neue Tabellen, mit `down()`).
 - Alles nur aktiv, wenn `MCP_URL` gesetzt ist. Routen in `routes/mcp.php`, per `Route::domain()` an den MCP-Host gebunden. Middleware `McpHost`: auf dem MCP-Host nur `/mcp`, `/oauth/*`, `/.well-known/*` (sonst 404, auch `/api`); Adressen werden mit `MCP_URL` gebildet; `X-Frame-Options: DENY`.
 - Nginx im Container: zweiter `server`-Block für den MCP-Host (den Host setzt `start.sh` aus `MCP_URL` ein), dort alles ausser den drei Pfaden 404.
@@ -356,7 +356,7 @@ Umgesetzt, noch nicht gemergt:
 
 ### Stand Schritt 6 (`feature/mcp-lesen`, baut auf Schritt 4 auf)
 
-Umgesetzt, noch nicht gemergt:
+Umgesetzt und gemergt:
 - 11 lesende Werkzeuge, alle mit `readOnlyHint`, `idempotentHint`, `openWorldHint: false`: `gegenstaende-suchen`, `gegenstand-anzeigen`, `dokumente-anzeigen`, `ausgeliehene-anzeigen`, `inbox-anzeigen`, `boxen-auflisten`, `box-anzeigen`, `raeume-auflisten`, `raum-anzeigen`, `kategorien-auflisten`, `personen-auflisten`.
 - `IdResolver`: Boxen, Räume, Kategorien und Personen auch über den Namen (zuerst genau, dann als Teil des Namens). Mehrdeutig → Fehler mit bis zu 10 Kandidaten. Gegenstände nur über Kennung; unsichtbare (Kategorie-Rechte) gelten als nicht gefunden.
 - Gemeinsame Basisklasse `InventarTool` (fachliche Fehler als Text an Claude) und `Mcp/Support/Darstellung` (kompakte Zeilen, Kaufpreis nur mit `canViewKaufpreis()`).
@@ -364,6 +364,21 @@ Umgesetzt, noch nicht gemergt:
 - Kategorie-Filter in der Suche schliesst Unterkategorien ein. `kategorien-auflisten` zeigt einem `viewer` nur erlaubte Kategorien. `ausgeliehene-anzeigen` beachtet anders als `GET /api/loans` die Kategorie-Rechte.
 - Die Textsuche ist die der App: ein Begriff, kein UND über mehrere Wörter.
 - Tests: pro Werkzeug Normalfall, Validierung, nicht gefunden/mehrdeutig, Kategorie-Rechte, Kaufpreis, Annotationen, Werkzeugliste über HTTP.
+
+### Stand Schritt 7 (`feature/mcp-schreiben`)
+
+Umgesetzt, noch nicht gemergt:
+- 15 schreibende Werkzeuge: `gegenstand-anlegen`, `gegenstand-bearbeiten`, `gegenstand-in-box-legen`, `gegenstand-in-raum-legen`, `zubehoer-zuordnen`, `gegenstand-verleihen`, `gegenstand-zuruecknehmen`, `person-anlegen`, `inbox-eintrag-erledigen`, `box-anlegen`, `box-umbenennen`, `box-in-raum-stellen`, `raum-anlegen`, `raum-umbenennen`, `kategorie-anlegen`.
+- Rechte: Basisklasse `SchreibendesWerkzeug` (nur `editor`/`admin`, wie die API-Gruppe `role:admin,editor`). Für `viewer` erscheinen die Werkzeuge nicht in der Liste (`shouldRegister`), ein Aufruf wird trotzdem abgewiesen.
+- `Mcp/Support/Gegenstandsfelder`: deutsche Parameter ↔ Spalten, Validierung mit `ItemRules` unter den deutschen Namen. Leerer String löscht ein Feld; bei `waehrung`, `menge` und `rechnung_vorhanden` (Spalten ohne NULL) setzt er den Standardwert (CHF, 1, nein).
+- Doppelte Namen bei Raum, Person und Kategorie (gleiche Oberkategorie) werden abgelehnt, ohne Gross/klein zu beachten.
+- Antworten nennen bei Verschiebungen den alten Ort («Verschoben (vorher: R5 Keller)»), damit Claude es rückgängig machen kann.
+- Abweichungen vom Plan (Abschnitt 2):
+  - `box-aus-inbox-einordnen` entfällt; `box-in-raum-stellen` macht genau dasselbe und nimmt auch Boxen aus der Inbox.
+  - `box-anlegen`: `raum` ist freiwillig, ohne Raum landet die Box in der Inbox (wie in der API).
+  - `box-umbenennen`, `raum-umbenennen`: alle Felder freiwillig, so lässt sich auch nur der Ort im Raum oder die Beschreibung ändern.
+  - `gegenstand-bearbeiten` und `inbox-eintrag-erledigen` setzen keinen `status`; das kommt mit `gegenstaende-status-setzen` (Schritt 8).
+- Tests: Rechte (auch über HTTP), Annotationen, pro Werkzeug Normalfall und Fehlerfälle.
 
 ### Block «Familien-Webseite» (nach Schritt 3, vor Schritt 4)
 
@@ -439,13 +454,14 @@ Reihenfolge: **3c zuerst** (kleinster Schritt, macht Scannen überhaupt erst bra
 | 8 | Verschieben für die Kinder (3a) | Ja: Rolle `erfasser` darf Gegenstände und Boxen verschieben, aber nicht bearbeiten oder löschen |
 | 9 | Inhalt des QR-Codes (3b) | Nur `B12`, ohne Domain (ein Domainwechsel kann vorkommen). Gescannt wird in der App. |
 | 10 | Etikettenformat (3b) | Drucker noch offen, Etiketten heute von Hand. Druckseite für normales Papier zum Ausschneiden; Etikettenformat später |
+| 11 | Personen anlegen (früher offen 2) | Claude darf beim Verleihen eine neue Person anlegen (`person-anlegen`), aber nur mit vollem Namen: Ist der Name nicht eindeutig oder unbekannt, fragt Claude zuerst nach Vor- und Nachnamen. |
+| 12 | Scheduler (früher offen 4) | `schedule:work` im Container (supervisord) ist erlaubt, z. B. für `passport:purge` und `upload-links:prune`. |
+| 13 | Foto anzeigen | «Wie sieht I57 aus?» soll das Bild zeigen: `fotos-anzeigen` (Schritt 9), die Beschreibung muss solche Fragen treffen. |
 
 ### Noch offen
 
 1. **Bestätigung bei destruktiven Werkzeugen:** Reicht die Rückfrage von claude.ai (`destructiveHint`), oder soll das Werkzeug zusätzlich einen Parameter `bestaetigung` (Name bzw. Anzahl) verlangen? Vorschlag: beides beim Löschen, nur Hint bei Massenänderungen.
-2. **Personen anlegen:** Soll Claude beim Verleihen eine neue Person anlegen dürfen, oder nur aus den bestehenden wählen?
 3. **Mehrere Benutzer:** Soll sich nur Peter verbinden, oder auch weitere Familienmitglieder mit eigenem Konnektor? Technisch geht beides. Jeder sieht dann gemäss eigener Rolle.
-4. **Scheduler im Container:** Für das Aufräumen der Upload-Links und verfallener OAuth-Tokens braucht es `schedule:work` in supervisord. Ist das in Ordnung?
 5. **VPN-Netz:** Welcher Adressbereich gehört in die Access-Lists für «VPN»? Das trägt Peter im NPM ein, es gehört nicht ins Repo.
 6. **Etikettendrucker (3b):** Welcher Drucker bzw. welche Klebeetiketten? Erst entscheiden, wenn die Papier-Version im Alltag läuft.
 
