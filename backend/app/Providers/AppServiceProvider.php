@@ -18,8 +18,8 @@ class AppServiceProvider extends ServiceProvider
         // Nur Authorization Code mit PKCE und Refresh-Token werden gebraucht.
         Passport::$deviceCodeGrantEnabled = false;
 
-        // Bildabruf aus dem Internet (MCP foto-von-url-hinzufuegen); Tests ersetzen die Übertragung.
-        $this->app->bind(\App\Support\Bildabruf\Uebertragung::class, \App\Support\Bildabruf\CurlUebertragung::class);
+        // Bildabruf aus dem Internet (MCP foto-von-url-hinzufuegen); Tests simulieren ihn mit Http::fake().
+        $this->app->bind(\App\Support\Bildabruf\Uebertragung::class, \App\Support\Bildabruf\HttpUebertragung::class);
     }
 
     public function boot(): void

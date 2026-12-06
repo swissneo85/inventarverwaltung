@@ -8,24 +8,27 @@ use App\Mcp\Tools\GegenstandAnzeigen;
 use App\Models\Item;
 use App\Models\ItemImage;
 use App\Support\Bildabruf\AbrufAntwort;
+use App\Support\Bildabruf\HttpUebertragung;
 use App\Support\Bildabruf\Namensaufloesung;
 use App\Support\Bildabruf\Uebertragung;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * foto-von-url-hinzufuegen: Produktbild von einer URL laden.
- * DNS und Übertragung sind ersetzt; geprüft wird die Sicherheitslogik davor.
+ * DNS ist ersetzt, der Download läuft durch HttpUebertragung und wird mit Http::fake() simuliert.
  */
 class FotoVonUrlTest extends McpTestCase
 {
     /** Host → IPs */
     private array $dns = [];
 
-    /** URL → AbrufAntwort */
+    /** URL → Http::response(…) oder Closure */
     private array $antworten = [];
 
-    /** @var list<array{url: string, host: string, ip: string}> */
+    /** @var list<array{url: string, host: string, ip: string}> was HttpUebertragung bekam (IP = festgenagelt) */
     private array $aufrufe = [];
 
     protected function setUp(): void
@@ -44,14 +47,23 @@ class FotoVonUrlTest extends McpTestCase
                 return $this->test->dnsFuer($host);
             }
         });
-        $this->app->instance(Uebertragung::class, new class($test) implements Uebertragung
+        $this->app->instance(Uebertragung::class, new class($test) extends HttpUebertragung
         {
             public function __construct(private FotoVonUrlTest $test) {}
 
             public function abrufen(string $url, string $host, int $port, string $ip, int $maxBytes, float $timeout): AbrufAntwort
             {
-                return $this->test->antwortFuer($url, $host, $ip);
+                $this->test->merke($url, $host, $ip);
+
+                return parent::abrufen($url, $host, $port, $ip, $maxBytes, $timeout);
             }
+        });
+
+        Http::preventStrayRequests();
+        Http::fake(function (HttpRequest $request) {
+            $antwort = $this->antworten[$request->url()] ?? Http::response('', 404);
+
+            return $antwort instanceof \Closure ? $antwort($request) : $antwort;
         });
 
         $this->dns['bilder.example.ch'] = ['93.184.216.34'];
@@ -62,11 +74,14 @@ class FotoVonUrlTest extends McpTestCase
         return $this->dns[$host] ?? [];
     }
 
-    public function antwortFuer(string $url, string $host, string $ip): AbrufAntwort
+    public function merke(string $url, string $host, string $ip): void
     {
         $this->aufrufe[] = compact('url', 'host', 'ip');
+    }
 
-        return $this->antworten[$url] ?? new AbrufAntwort(404);
+    private function weiterleitung(string $von, string $nach, int $status = 302): void
+    {
+        $this->antworten[$von] = Http::response('', $status, ['Location' => $nach]);
     }
 
     private static function png(int $b = 400, int $h = 300): string
@@ -90,7 +105,7 @@ class FotoVonUrlTest extends McpTestCase
 
     private function bildUnter(string $url, string $inhalt, string $typ = 'image/png'): void
     {
-        $this->antworten[$url] = new AbrufAntwort(200, ['content-type' => $typ], $inhalt);
+        $this->antworten[$url] = Http::response($inhalt, 200, ['Content-Type' => $typ]);
     }
 
     private function aufruf(array $argumente, string $rolle = 'editor')
@@ -211,8 +226,8 @@ class FotoVonUrlTest extends McpTestCase
     {
         $item = Item::factory()->create();
         $this->dns['cdn.example.net'] = ['151.101.1.1'];
-        $this->antworten['https://bilder.example.ch/a.png'] = new AbrufAntwort(302, ['location' => 'https://cdn.example.net/x/a.png']);
-        $this->antworten['https://cdn.example.net/x/a.png'] = new AbrufAntwort(301, ['location' => 'b.png']);
+        $this->weiterleitung('https://bilder.example.ch/a.png', 'https://cdn.example.net/x/a.png');
+        $this->weiterleitung('https://cdn.example.net/x/a.png', 'b.png', 301);
         $this->bildUnter('https://cdn.example.net/x/b.png', self::png());
 
         $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])->assertOk();
@@ -278,7 +293,7 @@ class FotoVonUrlTest extends McpTestCase
     public function test_zu_gross_bricht_ab(): void
     {
         $item = Item::factory()->create();
-        $this->antworten['https://bilder.example.ch/riesig.jpg'] = new AbrufAntwort(200, [], '', 'zu_gross');
+        $this->antworten['https://bilder.example.ch/riesig.jpg'] = Http::response('x', 200, ['Content-Length' => (string) (11 * 1024 * 1024)]);
 
         $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/riesig.jpg'])
             ->assertHasErrors(['grösser als 10 MB']);
@@ -298,7 +313,7 @@ class FotoVonUrlTest extends McpTestCase
     public function test_zeitueberschreitung_gibt_deutsche_meldung(): void
     {
         $item = Item::factory()->create();
-        $this->antworten['https://bilder.example.ch/langsam.jpg'] = new AbrufAntwort(0, [], '', 'zeit');
+        $this->antworten['https://bilder.example.ch/langsam.jpg'] = Http::failedConnection('cURL error 28: Operation timed out after 10001 milliseconds');
 
         $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/langsam.jpg'])
             ->assertHasErrors(['Zeitüberschreitung']);
@@ -387,7 +402,7 @@ class FotoVonUrlTest extends McpTestCase
     {
         $item = Item::factory()->create();
         $this->dns['router.example.ch'] = ['192.168.1.1'];
-        $this->antworten['https://bilder.example.ch/a.png'] = new AbrufAntwort(302, ['location' => 'https://router.example.ch/admin.png']);
+        $this->weiterleitung('https://bilder.example.ch/a.png', 'https://router.example.ch/admin.png');
 
         $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
             ->assertHasErrors(['internes oder reserviertes Netz']);
@@ -398,8 +413,8 @@ class FotoVonUrlTest extends McpTestCase
     public function test_weiterleitung_auf_ip_literal_und_http_wird_abgelehnt(): void
     {
         $item = Item::factory()->create();
-        $this->antworten['https://bilder.example.ch/a.png'] = new AbrufAntwort(302, ['location' => 'https://127.0.0.1/a.png']);
-        $this->antworten['https://bilder.example.ch/b.png'] = new AbrufAntwort(302, ['location' => 'http://bilder.example.ch/b.png']);
+        $this->weiterleitung('https://bilder.example.ch/a.png', 'https://127.0.0.1/a.png');
+        $this->weiterleitung('https://bilder.example.ch/b.png', 'http://bilder.example.ch/b.png');
 
         $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
             ->assertHasErrors(['internes oder reserviertes Netz']);
@@ -413,7 +428,7 @@ class FotoVonUrlTest extends McpTestCase
     {
         $item = Item::factory()->create();
         foreach (range(0, 3) as $i) {
-            $this->antworten["https://bilder.example.ch/{$i}"] = new AbrufAntwort(302, ['location' => '/'.($i + 1)]);
+            $this->weiterleitung("https://bilder.example.ch/{$i}", '/'.($i + 1));
         }
         $this->bildUnter('https://bilder.example.ch/4', self::png());
 

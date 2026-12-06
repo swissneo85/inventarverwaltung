@@ -4,7 +4,7 @@ namespace App\Support\Bildabruf;
 
 /**
  * Eine einzelne HTTPS-Anfrage ohne Weiterleitungen, fest auf eine geprüfte IP.
- * Produktion: CurlUebertragung. Tests ersetzen sie.
+ * Produktion: HttpUebertragung (Laravel-HTTP-Client, in Tests mit Http::fake()).
  */
 interface Uebertragung
 {
