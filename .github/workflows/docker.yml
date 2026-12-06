@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # für den automatischen Versions-Tag
   packages: write
 
 jobs:
@@ -22,6 +22,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      # Versionsnummer aus der Datei VERSION (x.y.z), siehe CLAUDE.md «Versionsnummer»
+      - name: Version lesen
+        id: version
+        run: |
+          v=$(tr -d '[:space:]' < VERSION)
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::VERSION ist nicht x.y.z: '$v'"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -41,6 +49,7 @@ jobs:
           tags: |
             type=raw,value=latest
             type=raw,value=hostinger
+            type=raw,value=v${{ steps.version.outputs.version }}
 
       - name: Build and Push
         uses: docker/build-push-action@v7
@@ -50,6 +59,19 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
-            APP_VERSION=${{ github.ref_name }}
+            APP_VERSION=v${{ steps.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Git-Tag vX.Y.Z setzen, wenn es ihn noch nicht gibt. Tags mit GITHUB_TOKEN
+      # lösen keinen neuen Workflow aus, es wird also nicht doppelt gebaut.
+      - name: Versions-Tag setzen
+        if: github.ref == 'refs/heads/main'
+        run: |
+          tag="v${{ steps.version.outputs.version }}"
+          git fetch --tags --quiet
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "::warning::Tag $tag gibt es schon. VERSION wurde nicht erhöht."
+          else
+            git tag "$tag" && git push origin "$tag"
+          fi

@@ -20,6 +20,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Hinweis, wenn ein Branch die Versionsnummer nicht erhöht (siehe CLAUDE.md «Versionsnummer»)
+      - name: Versionsnummer prüfen
+        if: github.ref_type == 'branch' && github.ref_name != 'main'
+        working-directory: .
+        run: |
+          git fetch --quiet --depth=1 origin main
+          neu=$(tr -d '[:space:]' < VERSION)
+          alt=$(git show origin/main:VERSION 2>/dev/null | tr -d '[:space:]' || true)
+          hoechste=$(printf '%s\n%s\n' "$alt" "$neu" | sort -V | tail -1)
+          if [ -n "$alt" ] && { [ "$neu" = "$alt" ] || [ "$hoechste" = "$alt" ]; }; then
+            echo "::warning::VERSION $neu ist nicht höher als auf main ($alt)."
+          fi
+
       - name: PHP 8.4 einrichten
         uses: shivammathur/setup-php@v2
         with:
