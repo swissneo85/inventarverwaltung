@@ -434,6 +434,7 @@ class FotoVonUrlTest extends McpTestCase
 
     public function test_rate_limit_pro_minute(): void
     {
+        $this->freezeTime();
         $item = Item::factory()->create();
         $editor = $this->mcpUser('editor');
         $this->bildUnter('https://bilder.example.ch/a.png', self::png(20, 20));
@@ -446,9 +447,95 @@ class FotoVonUrlTest extends McpTestCase
 
         InventarServer::actingAs($editor)
             ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
-            ->assertHasErrors(['Zu viele Produktbilder']);
+            ->assertHasErrors(['Kontingent erschöpft: 10 von 10', 'In 60 Sekunden werden 10 Plätze frei']);
 
         $this->assertSame(FotoVonUrlHinzufuegen::PRO_MINUTE, ItemImage::count());
+    }
+
+    public function test_restkontingent_steht_in_jeder_erfolgsmeldung(): void
+    {
+        $item = Item::factory()->create();
+        $editor = $this->mcpUser('editor');
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png(20, 20));
+
+        foreach ([9, 8, 7] as $rest) {
+            InventarServer::actingAs($editor)
+                ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+                ->assertOk()
+                ->assertSee("Kontingent: noch {$rest} von 10 in dieser Minute.");
+        }
+    }
+
+    public function test_fehlgeschlagene_und_abgelehnte_versuche_zaehlen_nicht(): void
+    {
+        $item = Item::factory()->create();
+        $editor = $this->mcpUser('editor');
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png(20, 20));
+        $this->bildUnter('https://bilder.example.ch/kaputt', 'kein bild', 'text/html');
+
+        foreach (range(1, 15) as $i) {
+            InventarServer::actingAs($editor)
+                ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/kaputt'])
+                ->assertHasErrors(['kein Bild', 'Kontingent: noch 10 von 10']);
+        }
+
+        foreach (range(1, 10) as $i) {
+            InventarServer::actingAs($editor)
+                ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+                ->assertOk();
+        }
+        foreach (range(1, 3) as $i) {
+            InventarServer::actingAs($editor)
+                ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+                ->assertHasErrors(['Kontingent erschöpft']);
+        }
+
+        // Gleitendes Fenster: nach Ablauf der ältesten Uploads werden genau diese Plätze frei
+        $this->travel(61)->seconds();
+        InventarServer::actingAs($editor)
+            ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertOk()
+            ->assertSee('Kontingent: noch 9 von 10');
+    }
+
+    public function test_gleitendes_fenster_nennt_naechsten_freien_platz(): void
+    {
+        $item = Item::factory()->create();
+        $editor = $this->mcpUser('editor');
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png(20, 20));
+        $hochladen = fn () => InventarServer::actingAs($editor)
+            ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png']);
+
+        $this->freezeTime();
+        foreach (range(1, 3) as $i) {
+            $hochladen()->assertOk();
+        }
+        $this->travel(20)->seconds();
+        foreach (range(1, 7) as $i) {
+            $hochladen()->assertOk();
+        }
+        $this->travel(10)->seconds();
+
+        $hochladen()->assertHasErrors(['In 30 Sekunden werden 3 Plätze frei, in 50 Sekunden alle 10.']);
+
+        $this->travel(31)->seconds();
+        $hochladen()->assertOk()->assertSee('Kontingent: noch 2 von 10');
+    }
+
+    public function test_kontingent_gilt_pro_benutzer(): void
+    {
+        $item = Item::factory()->create();
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png(20, 20));
+        $peter = $this->mcpUser('editor');
+
+        foreach (range(1, 10) as $i) {
+            InventarServer::actingAs($peter)
+                ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+                ->assertOk();
+        }
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertOk()->assertSee('Kontingent: noch 9 von 10');
     }
 
     public function test_fehlende_url(): void

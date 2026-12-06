@@ -7,7 +7,7 @@ use App\Actions\Images\StoreImageFromUrl;
 use App\Mcp\Support\Darstellung;
 use App\Support\IdResolver;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Support\Facades\RateLimiter;
+use App\Support\Bildabruf\UploadKontingent;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -28,9 +28,9 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 #[IsOpenWorld]
 class FotoVonUrlHinzufuegen extends SchreibendesWerkzeug
 {
-    public const PRO_MINUTE = 10;
+    public const PRO_MINUTE = UploadKontingent::MAX;
 
-    public function __construct(private StoreImageFromUrl $store) {}
+    public function __construct(private StoreImageFromUrl $store, private UploadKontingent $kontingent) {}
 
     protected function ausfuehren(Request $request): Response|ResponseFactory
     {
@@ -49,21 +49,18 @@ class FotoVonUrlHinzufuegen extends SchreibendesWerkzeug
         $user = $this->benutzer($request);
         $item = IdResolver::itemOrFail($p['gegenstand'], $user);
 
-        $schluessel = 'mcp-foto-von-url:'.$user->id;
-        if (RateLimiter::tooManyAttempts($schluessel, self::PRO_MINUTE)) {
-            $sekunden = RateLimiter::availableIn($schluessel);
-            throw new ActionException('Zu viele Produktbilder in kurzer Zeit (höchstens '.self::PRO_MINUTE." pro Minute). Bitte in {$sekunden} Sekunden weitermachen.", 429);
-        }
-        RateLimiter::hit($schluessel, 60);
-
+        // Platz vor dem Download reservieren; nur ein erfolgreicher Upload behält ihn.
+        $reservierung = $this->kontingent->reservieren($user->id);
         $titelbild = filter_var($p['als_titelbild'] ?? false, FILTER_VALIDATE_BOOLEAN);
         try {
             ['foto' => $foto, 'breite' => $breite, 'hoehe' => $hoehe] = $this->store->handle(
                 $item, trim($p['url']), $p['quelle'] ?? null, $titelbild,
             );
         } catch (ActionException $e) {
-            throw $e;
+            $this->kontingent->freigeben($user->id, $reservierung);
+            throw new ActionException($e->getMessage().' '.$this->kontingent->hinweis($user->id), $e->getCode());
         } catch (\Throwable $e) {
+            $this->kontingent->freigeben($user->id, $reservierung);
             // Keine technischen Details an Claude; Einzelheiten stehen im Log.
             report($e);
             throw new ActionException('Das Bild konnte wegen eines internen Fehlers nicht gespeichert werden.', 500);
@@ -74,7 +71,8 @@ class FotoVonUrlHinzufuegen extends SchreibendesWerkzeug
         $text = "Foto {$foto->id} zu {$item->display_id} {$item->name} hinzugefügt, als Produktbild gespeichert"
             ." ({$breite} × {$hoehe} px, {$groesse}".($foto->quelle ? ", Quelle: {$foto->quelle}" : '').').'
             .($titelbild ? ' Es ist jetzt das Titelbild.' : '')
-            ." {$item->display_id} hat jetzt {$anzahl} ".($anzahl === 1 ? 'Foto' : 'Fotos').'.';
+            ." {$item->display_id} hat jetzt {$anzahl} ".($anzahl === 1 ? 'Foto' : 'Fotos').'. '
+            .$this->kontingent->hinweis($user->id);
 
         return $this->antwort($text, [
             'gegenstand' => $item->display_id,
@@ -89,6 +87,7 @@ class FotoVonUrlHinzufuegen extends SchreibendesWerkzeug
             'quelle_url' => $foto->quelle_url,
             'titelbild' => $titelbild,
             'fotos_total' => $anzahl,
+            'kontingent' => ['frei' => $this->kontingent->frei($user->id), 'max' => UploadKontingent::MAX, 'fenster_sekunden' => UploadKontingent::FENSTER],
         ]);
     }
 
