@@ -31,5 +31,8 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('mcp', fn (Request $request) => Limit::perMinute(config('mcp.rate_limit', 120))
             ->by('mcp:'.($request->user()?->getAuthIdentifier() ?? $request->ip())));
+
+        // Seite /u/{token}: wer Tokens durchprobiert, ist schnell gebremst.
+        RateLimiter::for('upload-link', fn (Request $request) => Limit::perMinute(30)->by('upload-link:'.$request->ip()));
     }
 }
