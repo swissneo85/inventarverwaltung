@@ -28,6 +28,17 @@
 
 Am Ende jeder Session melden, auf welchem Branch die Arbeit liegt und ob sie gepusht ist.
 
+## Versionsnummer
+
+Die Datei `VERSION` im Repo-Ordner enthält die Version `x.y.z`. Der Docker-Build liest sie, die Seitenleiste zeigt sie als `vx.y.z`, und nach dem Build auf `main` setzt GitHub automatisch den Git-Tag `vx.y.z`.
+
+**Jeder Branch, der nach `main` geht, erhöht `VERSION` im selben Branch:**
+- **z (hinten)** bei kleinen Änderungen: Fehler beheben, Texte, kleine Anpassungen der Oberfläche
+- **y (Mitte)** bei neuen Funktionen; z wird 0
+- **x (vorne)** bei grossen Umbauten, die die Bedienung für die Familie deutlich ändern; y und z werden 0
+
+Reine Doku-Branches (`docs/…`) brauchen keine neue Version. Werden mehrere Branches zusammen gemergt, zählt die grösste Änderung einmal. Die Tests warnen, wenn ein Branch die Version nicht erhöht.
+
 ## Deploy
 
 ```bash
