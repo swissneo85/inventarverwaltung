@@ -15,7 +15,14 @@ class ItemImage extends Model
         'mime_type',
         'size',
         'sort_order',
+        'herkunft',
+        'quelle',
+        'quelle_url',
     ];
+
+    public const HERKUNFT_EIGENES = 'eigenes';
+
+    public const HERKUNFT_PRODUKTBILD = 'produktbild';
 
     protected $appends = ['url'];
 

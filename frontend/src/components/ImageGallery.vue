@@ -46,6 +46,7 @@
         >
           <img :src="image.url" :alt="image.filename" @click="openLightbox(index)">
           <div v-if="index === 0" class="cover-badge">Titelbild</div>
+          <div v-if="image.herkunft === 'produktbild'" class="produkt-badge" :title="quelleText(image)">Produktbild</div>
           <div class="image-actions">
             <button v-if="index > 0" class="action-btn" title="Nach links" @click="moveImage(index, -1)">&#8592;</button>
             <button v-if="index < images.length - 1" class="action-btn" title="Nach rechts" @click="moveImage(index, 1)">&#8594;</button>
@@ -65,6 +66,7 @@
       >
         <img :src="image.url" :alt="image.filename" @click="openLightbox(index)">
         <div v-if="index === 0" class="cover-badge">Titelbild</div>
+        <div v-if="image.herkunft === 'produktbild'" class="produkt-badge" :title="quelleText(image)">Produktbild</div>
       </div>
     </div>
 
@@ -240,6 +242,11 @@ async function deleteImage() {
   }
 }
 
+function quelleText(image) {
+  const quelle = image.quelle || image.quelle_url
+  return quelle ? `Produktbild aus dem Internet: ${quelle}` : 'Produktbild aus dem Internet'
+}
+
 function openLightbox(index) {
   lightboxIndex.value = index
 }
@@ -293,6 +300,17 @@ onMounted(fetchImages)
   padding: 2px 6px;
   border-radius: 4px;
   pointer-events: none;
+}
+
+.produkt-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: rgba(17, 24, 39, 0.75);
+  color: #fff;
+  font-size: 0.6rem;
+  padding: 2px 5px;
+  border-radius: 4px;
 }
 
 .image-actions {

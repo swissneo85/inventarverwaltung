@@ -51,7 +51,10 @@ class GegenstandAnzeigen extends InventarTool
         $zubehoer = $item->childItems()->visibleToUser($user)->with(['category', 'box.room', 'room'])
             ->withCount('images')->orderBy('name')->get();
         $daten['zubehoer'] = $zubehoer->map(fn (Item $z) => Darstellung::gegenstandKurz($z))->all();
-        $daten['fotos'] = $item->images->map(fn (ItemImage $b) => ['foto_id' => $b->id, 'datei' => $b->filename])->all();
+        $daten['fotos'] = $item->images->map(fn (ItemImage $b) => array_filter([
+            'foto_id' => $b->id, 'datei' => $b->filename, 'herkunft' => $b->herkunft ?? ItemImage::HERKUNFT_EIGENES,
+            'quelle' => $b->quelle, 'quelle_url' => $b->quelle_url,
+        ], fn ($v) => $v !== null))->all();
         $daten['dokumente'] = $item->documents->map(fn (ItemDocument $d) => [
             'dokument_id' => $d->id, 'typ' => ItemDocument::TYPES[$d->type] ?? $d->type, 'name' => $d->name,
             'groesse' => Darstellung::dateigroesse($d->file_size),
@@ -74,7 +77,9 @@ class GegenstandAnzeigen extends InventarTool
             $zeilen[] = '- '.Darstellung::gegenstandZeile($z);
         }
 
-        $zeilen[] = $item->images->isEmpty() ? 'Fotos: keine' : 'Fotos: '.$item->images->count().' (IDs '.$item->images->pluck('id')->implode(', ').')';
+        $produktbilder = $item->images->where('herkunft', ItemImage::HERKUNFT_PRODUKTBILD)->pluck('id');
+        $zeilen[] = $item->images->isEmpty() ? 'Fotos: keine' : 'Fotos: '.$item->images->count().' (IDs '.$item->images->pluck('id')->implode(', ')
+            .($produktbilder->isEmpty() ? '' : '; Produktbilder: '.$produktbilder->implode(', ')).')';
         $zeilen[] = $item->documents->isEmpty() ? 'Dokumente: keine' : 'Dokumente:';
         foreach ($daten['dokumente'] as $d) {
             $zeilen[] = "- {$d['typ']}: {$d['name']} ({$d['groesse']})";
