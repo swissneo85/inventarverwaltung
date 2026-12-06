@@ -1,0 +1,460 @@
+<?php
+
+namespace Tests\Feature\Mcp;
+
+use App\Mcp\Servers\InventarServer;
+use App\Mcp\Tools\FotoVonUrlHinzufuegen;
+use App\Mcp\Tools\GegenstandAnzeigen;
+use App\Models\Item;
+use App\Models\ItemImage;
+use App\Support\Bildabruf\AbrufAntwort;
+use App\Support\Bildabruf\Namensaufloesung;
+use App\Support\Bildabruf\Uebertragung;
+use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+/**
+ * foto-von-url-hinzufuegen: Produktbild von einer URL laden.
+ * DNS und Übertragung sind ersetzt; geprüft wird die Sicherheitslogik davor.
+ */
+class FotoVonUrlTest extends McpTestCase
+{
+    /** Host → IPs */
+    private array $dns = [];
+
+    /** URL → AbrufAntwort */
+    private array $antworten = [];
+
+    /** @var list<array{url: string, host: string, ip: string}> */
+    private array $aufrufe = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Storage::fake('public');
+        Storage::fake('local');
+
+        $test = $this;
+        $this->app->instance(Namensaufloesung::class, new class($test) extends Namensaufloesung
+        {
+            public function __construct(private FotoVonUrlTest $test) {}
+
+            public function aufloesen(string $host): array
+            {
+                return $this->test->dnsFuer($host);
+            }
+        });
+        $this->app->instance(Uebertragung::class, new class($test) implements Uebertragung
+        {
+            public function __construct(private FotoVonUrlTest $test) {}
+
+            public function abrufen(string $url, string $host, int $port, string $ip, int $maxBytes, float $timeout): AbrufAntwort
+            {
+                return $this->test->antwortFuer($url, $host, $ip);
+            }
+        });
+
+        $this->dns['bilder.example.ch'] = ['93.184.216.34'];
+    }
+
+    public function dnsFuer(string $host): array
+    {
+        return $this->dns[$host] ?? [];
+    }
+
+    public function antwortFuer(string $url, string $host, string $ip): AbrufAntwort
+    {
+        $this->aufrufe[] = compact('url', 'host', 'ip');
+
+        return $this->antworten[$url] ?? new AbrufAntwort(404);
+    }
+
+    private static function png(int $b = 400, int $h = 300): string
+    {
+        $bild = imagecreatetruecolor($b, $h);
+        imagefill($bild, 0, 0, imagecolorallocate($bild, 30, 120, 200));
+        ob_start();
+        imagepng($bild);
+
+        return ob_get_clean();
+    }
+
+    private static function jpeg(int $b = 400, int $h = 300): string
+    {
+        $bild = imagecreatetruecolor($b, $h);
+        ob_start();
+        imagejpeg($bild, null, 90);
+
+        return ob_get_clean();
+    }
+
+    private function bildUnter(string $url, string $inhalt, string $typ = 'image/png'): void
+    {
+        $this->antworten[$url] = new AbrufAntwort(200, ['content-type' => $typ], $inhalt);
+    }
+
+    private function aufruf(array $argumente, string $rolle = 'editor')
+    {
+        return InventarServer::actingAs($this->mcpUser($rolle))->tool(FotoVonUrlHinzufuegen::class, $argumente);
+    }
+
+    // ─── Rechte und Annotationen ────────────────────────────────────────
+
+    public function test_nur_editor_und_admin_sehen_das_werkzeug(): void
+    {
+        InventarServer::actingAs($this->mcpUser('viewer'))->tools()->assertNotRegistered(FotoVonUrlHinzufuegen::class);
+        InventarServer::actingAs($this->mcpUser('editor'))->tools()->assertRegistered(FotoVonUrlHinzufuegen::class);
+        InventarServer::actingAs($this->mcpUser('admin'))->tools()->assertRegistered(FotoVonUrlHinzufuegen::class);
+
+        $annotationen = (new \ReflectionClass(FotoVonUrlHinzufuegen::class))->newInstanceWithoutConstructor()->toArray()['annotations'];
+        $this->assertTrue($annotationen['openWorldHint']);
+        $this->assertArrayNotHasKey('readOnlyHint', $annotationen);
+    }
+
+    public function test_viewer_darf_nicht(): void
+    {
+        $item = Item::factory()->create();
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'], 'viewer')
+            ->assertHasErrors();
+
+        $this->assertSame([], $this->aufrufe);
+        $this->assertSame(0, ItemImage::count());
+    }
+
+    public function test_unbekannter_gegenstand_laedt_nichts(): void
+    {
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+
+        $this->aufruf(['gegenstand' => 'I99999', 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertHasErrors(['nicht gefunden']);
+
+        $this->assertSame([], $this->aufrufe);
+    }
+
+    // ─── Erfolg ─────────────────────────────────────────────────────────
+
+    public function test_gueltiges_bild_wird_als_produktbild_gespeichert(): void
+    {
+        $item = Item::factory()->create(['name' => 'Bohrmaschine']);
+        $url = 'https://bilder.example.ch/produkte/bosch-psb-18.png?w=800';
+        $this->bildUnter($url, self::png(400, 300));
+
+        $this->aufruf(['gegenstand' => "I{$item->id}", 'url' => $url, 'quelle' => 'Galaxus Produktbild'])
+            ->assertOk()
+            ->assertSee("zu I{$item->id} Bohrmaschine hinzugefügt, als Produktbild gespeichert")
+            ->assertSee('400 × 300 px')
+            ->assertSee('Quelle: Galaxus Produktbild');
+
+        $foto = ItemImage::sole();
+        $this->assertSame(ItemImage::HERKUNFT_PRODUKTBILD, $foto->herkunft);
+        $this->assertSame('Galaxus Produktbild', $foto->quelle);
+        $this->assertSame($url, $foto->quelle_url);
+        $this->assertSame('image/png', $foto->mime_type);
+        $this->assertSame('produktbild-bosch-psb-18.png', $foto->filename);
+        $this->assertStringStartsWith('images/', $foto->path);
+        $this->assertStringEndsWith('.png', $foto->path);
+        Storage::disk('public')->assertExists($foto->path);
+        $this->assertSame("\x89PNG", substr(Storage::disk('public')->get($foto->path), 0, 4));
+
+        // Verbindung auf die geprüfte IP festgenagelt
+        $this->assertSame([['url' => $url, 'host' => 'bilder.example.ch', 'ip' => '93.184.216.34']], $this->aufrufe);
+    }
+
+    public function test_neu_kodiert_ohne_angehaengte_daten_und_verkleinert(): void
+    {
+        $item = Item::factory()->create();
+        $this->bildUnter('https://bilder.example.ch/gross.jpg', self::jpeg(3000, 1500).'<?php echo "boese"; ?>', 'image/jpeg');
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/gross.jpg'])
+            ->assertOk()->assertSee('2048 × 1024 px');
+
+        $inhalt = Storage::disk('public')->get(ItemImage::sole()->path);
+        $this->assertStringStartsWith("\xFF\xD8\xFF", $inhalt);
+        $this->assertStringNotContainsString('<?php', $inhalt);
+    }
+
+    public function test_als_titelbild_kommt_an_erste_stelle(): void
+    {
+        $item = Item::factory()->create();
+        $alt = ItemImage::create([
+            'imageable_type' => Item::class, 'imageable_id' => $item->id, 'filename' => 'alt.jpg',
+            'path' => 'images/alt.jpg', 'mime_type' => 'image/jpeg', 'size' => 1, 'sort_order' => 0,
+        ]);
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png', 'als_titelbild' => true])
+            ->assertOk()->assertSee('Es ist jetzt das Titelbild.');
+
+        $reihenfolge = $item->images()->pluck('id')->all();
+        $this->assertNotSame($alt->id, $reihenfolge[0]);
+        $this->assertSame([$reihenfolge[0], $alt->id], $reihenfolge);
+        $this->assertSame(ItemImage::HERKUNFT_EIGENES, $alt->refresh()->herkunft);
+    }
+
+    public function test_ohne_titelbild_wird_hinten_angehaengt(): void
+    {
+        $item = Item::factory()->create();
+        $alt = ItemImage::create([
+            'imageable_type' => Item::class, 'imageable_id' => $item->id, 'filename' => 'alt.jpg',
+            'path' => 'images/alt.jpg', 'mime_type' => 'image/jpeg', 'size' => 1, 'sort_order' => 0,
+        ]);
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])->assertOk();
+
+        $this->assertSame($alt->id, $item->images()->first()->id);
+    }
+
+    public function test_erlaubte_weiterleitung_wird_verfolgt_und_geprueft(): void
+    {
+        $item = Item::factory()->create();
+        $this->dns['cdn.example.net'] = ['151.101.1.1'];
+        $this->antworten['https://bilder.example.ch/a.png'] = new AbrufAntwort(302, ['location' => 'https://cdn.example.net/x/a.png']);
+        $this->antworten['https://cdn.example.net/x/a.png'] = new AbrufAntwort(301, ['location' => 'b.png']);
+        $this->bildUnter('https://cdn.example.net/x/b.png', self::png());
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])->assertOk();
+
+        $this->assertSame(
+            ['93.184.216.34', '151.101.1.1', '151.101.1.1'],
+            array_column($this->aufrufe, 'ip'),
+        );
+    }
+
+    public function test_gegenstand_anzeigen_nennt_produktbilder_und_kauffelder(): void
+    {
+        $item = Item::factory()->create([
+            'article_number' => 'ART-77', 'ean' => '4006381333931', 'dealer' => 'Galaxus',
+        ]);
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png', 'quelle' => 'Galaxus'])->assertOk();
+        $foto = ItemImage::sole();
+
+        InventarServer::actingAs($this->mcpUser('viewer'))
+            ->tool(GegenstandAnzeigen::class, ['gegenstand' => $item->id])
+            ->assertOk()
+            ->assertSee('Artikelnummer: ART-77')
+            ->assertSee('EAN: 4006381333931')
+            ->assertSee('Händler: Galaxus')
+            ->assertSee("Produktbilder: {$foto->id}");
+    }
+
+    // ─── Abgelehnt ──────────────────────────────────────────────────────
+
+    public function test_falscher_typ_wird_abgelehnt(): void
+    {
+        $item = Item::factory()->create();
+        $this->bildUnter('https://bilder.example.ch/seite', '<!doctype html><html>Produktseite</html>', 'text/html; charset=utf-8');
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/seite'])
+            ->assertHasErrors(['kein Bild im Format JPEG, PNG, WebP oder GIF', 'text/html']);
+
+        $this->assertSame(0, ItemImage::count());
+        $this->assertSame([], Storage::disk('public')->allFiles());
+    }
+
+    public function test_content_type_allein_reicht_nicht(): void
+    {
+        $item = Item::factory()->create();
+        $this->bildUnter('https://bilder.example.ch/fake.png', "<?php system('id'); ?>", 'image/png');
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/fake.png'])
+            ->assertHasErrors(['kein Bild']);
+
+        $this->assertSame(0, ItemImage::count());
+    }
+
+    public function test_svg_wird_abgelehnt(): void
+    {
+        $item = Item::factory()->create();
+        $this->bildUnter('https://bilder.example.ch/a.svg', '<svg xmlns="http://www.w3.org/2000/svg"></svg>', 'image/svg+xml');
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.svg'])
+            ->assertHasErrors(['kein Bild']);
+    }
+
+    public function test_zu_gross_bricht_ab(): void
+    {
+        $item = Item::factory()->create();
+        $this->antworten['https://bilder.example.ch/riesig.jpg'] = new AbrufAntwort(200, [], '', 'zu_gross');
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/riesig.jpg'])
+            ->assertHasErrors(['grösser als 10 MB']);
+
+        $this->assertSame(0, ItemImage::count());
+    }
+
+    public function test_zu_gross_auch_wenn_die_uebertragung_mehr_liefert(): void
+    {
+        $item = Item::factory()->create();
+        $this->bildUnter('https://bilder.example.ch/riesig.jpg', self::jpeg().str_repeat("\0", 10 * 1024 * 1024));
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/riesig.jpg'])
+            ->assertHasErrors(['grösser als 10 MB']);
+    }
+
+    public function test_zeitueberschreitung_gibt_deutsche_meldung(): void
+    {
+        $item = Item::factory()->create();
+        $this->antworten['https://bilder.example.ch/langsam.jpg'] = new AbrufAntwort(0, [], '', 'zeit');
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/langsam.jpg'])
+            ->assertHasErrors(['Zeitüberschreitung']);
+    }
+
+    public function test_http_statt_https(): void
+    {
+        $item = Item::factory()->create();
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'http://bilder.example.ch/a.png'])
+            ->assertHasErrors(['Nur https-Adressen sind erlaubt.']);
+
+        $this->assertSame([], $this->aufrufe);
+    }
+
+    #[DataProvider('andereUngueltigeAdressen')]
+    public function test_andere_ungueltige_adressen(string $url, string $meldung): void
+    {
+        $item = Item::factory()->create();
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => $url])->assertHasErrors([$meldung]);
+
+        $this->assertSame([], $this->aufrufe);
+    }
+
+    public static function andereUngueltigeAdressen(): array
+    {
+        return [
+            'file' => ['file:///etc/passwd', 'Nur https'],
+            'ftp' => ['ftp://bilder.example.ch/a.png', 'Nur https'],
+            'ohne schema' => ['bilder.example.ch/a.png', 'ungültig'],
+            'zugangsdaten' => ['https://user:pw@bilder.example.ch/a.png', 'Benutzername oder Passwort'],
+            'anderer port' => ['https://bilder.example.ch:8443/a.png', 'Port 443'],
+            'unbekannter host' => ['https://gibtsnicht.example.ch/a.png', 'nicht gefunden'],
+        ];
+    }
+
+    public static function privateZiele(): array
+    {
+        return [
+            'loopback' => ['127.0.0.1'],
+            'heimnetz' => ['192.168.10.7'],
+            '10er-netz' => ['10.0.0.5'],
+            'ipv6 loopback' => ['::1'],
+            'link-local' => ['169.254.169.254'],
+            'ipv6 ula' => ['fd00::1'],
+        ];
+    }
+
+    #[DataProvider('privateZiele')]
+    public function test_host_mit_privater_ip_wird_abgelehnt(string $ip): void
+    {
+        $item = Item::factory()->create();
+        $this->dns['intern.example.ch'] = [$ip];
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://intern.example.ch/a.png'])
+            ->assertHasErrors(['internes oder reserviertes Netz']);
+
+        $this->assertSame([], $this->aufrufe, 'keine Verbindung aufgebaut');
+    }
+
+    #[DataProvider('privateZiele')]
+    public function test_private_ip_direkt_in_der_adresse_wird_abgelehnt(string $ip): void
+    {
+        $item = Item::factory()->create();
+        $host = str_contains($ip, ':') ? "[{$ip}]" : $ip;
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => "https://{$host}/a.png"])
+            ->assertHasErrors(['internes oder reserviertes Netz']);
+
+        $this->assertSame([], $this->aufrufe);
+    }
+
+    public function test_host_mit_gemischten_ips_wird_abgelehnt(): void
+    {
+        $item = Item::factory()->create();
+        $this->dns['gemischt.example.ch'] = ['93.184.216.34', '192.168.1.1'];
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://gemischt.example.ch/a.png'])
+            ->assertHasErrors(['internes oder reserviertes Netz']);
+
+        $this->assertSame([], $this->aufrufe);
+    }
+
+    public function test_weiterleitung_auf_private_ip_wird_abgelehnt(): void
+    {
+        $item = Item::factory()->create();
+        $this->dns['router.example.ch'] = ['192.168.1.1'];
+        $this->antworten['https://bilder.example.ch/a.png'] = new AbrufAntwort(302, ['location' => 'https://router.example.ch/admin.png']);
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertHasErrors(['internes oder reserviertes Netz']);
+
+        $this->assertCount(1, $this->aufrufe, 'das Ziel der Weiterleitung wird nicht abgerufen');
+    }
+
+    public function test_weiterleitung_auf_ip_literal_und_http_wird_abgelehnt(): void
+    {
+        $item = Item::factory()->create();
+        $this->antworten['https://bilder.example.ch/a.png'] = new AbrufAntwort(302, ['location' => 'https://127.0.0.1/a.png']);
+        $this->antworten['https://bilder.example.ch/b.png'] = new AbrufAntwort(302, ['location' => 'http://bilder.example.ch/b.png']);
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertHasErrors(['internes oder reserviertes Netz']);
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/b.png'])
+            ->assertHasErrors(['Nur https']);
+
+        $this->assertCount(2, $this->aufrufe);
+    }
+
+    public function test_hoechstens_drei_weiterleitungen(): void
+    {
+        $item = Item::factory()->create();
+        foreach (range(0, 3) as $i) {
+            $this->antworten["https://bilder.example.ch/{$i}"] = new AbrufAntwort(302, ['location' => '/'.($i + 1)]);
+        }
+        $this->bildUnter('https://bilder.example.ch/4', self::png());
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/0'])
+            ->assertHasErrors(['Zu viele Weiterleitungen']);
+
+        $this->assertCount(4, $this->aufrufe);
+        $this->assertSame(0, ItemImage::count());
+    }
+
+    public function test_server_fehler_wird_verstaendlich_gemeldet(): void
+    {
+        $item = Item::factory()->create();
+
+        $this->aufruf(['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/fehlt.png'])
+            ->assertHasErrors(['kein Bild (Status 404)']);
+    }
+
+    public function test_rate_limit_pro_minute(): void
+    {
+        $item = Item::factory()->create();
+        $editor = $this->mcpUser('editor');
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png(20, 20));
+
+        foreach (range(1, FotoVonUrlHinzufuegen::PRO_MINUTE) as $i) {
+            InventarServer::actingAs($editor)
+                ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+                ->assertOk();
+        }
+
+        InventarServer::actingAs($editor)
+            ->tool(FotoVonUrlHinzufuegen::class, ['gegenstand' => $item->id, 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertHasErrors(['Zu viele Produktbilder']);
+
+        $this->assertSame(FotoVonUrlHinzufuegen::PRO_MINUTE, ItemImage::count());
+    }
+
+    public function test_fehlende_url(): void
+    {
+        $item = Item::factory()->create();
+
+        $this->aufruf(['gegenstand' => $item->id])->assertHasErrors(['url fehlt']);
+    }
+}
