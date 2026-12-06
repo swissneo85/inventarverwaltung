@@ -3,12 +3,15 @@
 namespace App\Mcp\Tools;
 
 use App\Actions\ActionException;
+use App\Actions\BestaetigungFehlt;
+use App\Mcp\Support\Protokoll;
 use App\Models\McpUser;
 use App\Models\User;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
 use Laravel\Mcp\Server\Tool;
+use Throwable;
 
 /**
  * Grundlage aller Werkzeuge: fachliche Fehler (ActionException) gehen als
@@ -17,20 +20,50 @@ use Laravel\Mcp\Server\Tool;
  * Rechte: erlaubt() entscheidet, ob der Benutzer das Werkzeug sieht (shouldRegister)
  * und aufrufen darf (handle). Lesende Werkzeuge sind für alle Rollen da,
  * SchreibendesWerkzeug verlangt editor/admin, AdminWerkzeug admin.
+ *
+ * Jeder Aufruf kommt ins MCP-Protokoll (App\Mcp\Support\Protokoll).
  */
 abstract class InventarTool extends Tool
 {
     public function handle(Request $request): Response|ResponseFactory
     {
-        if (! $this->erlaubt($request->user())) {
+        $user = $request->user();
+        $protokoll = fn (string $status, $antwort = null, ?string $meldung = null) => Protokoll::werkzeug(
+            $this->name(), $this->aendernd(), $user, $request->all(), $status, $antwort, $meldung,
+        );
+
+        if (! $this->erlaubt($user)) {
+            $protokoll('abgelehnt', meldung: 'Keine Berechtigung für diese Rolle');
+
             return Response::error('Keine Berechtigung: Deine Rolle darf dieses Werkzeug nicht benutzen.');
         }
 
         try {
-            return $this->ausfuehren($request);
-        } catch (ActionException $e) {
+            $antwort = $this->ausfuehren($request);
+        } catch (BestaetigungFehlt $e) {
+            $protokoll('abgelehnt', meldung: 'Bestätigung fehlt oder passt nicht');
+
             return Response::error($e->getMessage());
+        } catch (ActionException $e) {
+            $protokoll('fehler', meldung: $e->getMessage());
+
+            return Response::error($e->getMessage());
+        } catch (Throwable $e) {
+            $protokoll('fehler', meldung: 'Serverfehler: '.class_basename($e));
+
+            throw $e;
         }
+
+        $fehler = $antwort instanceof Response && $antwort->isError();
+        $protokoll($fehler ? 'fehler' : 'ok', $antwort);
+
+        return $antwort;
+    }
+
+    /** Ändert das Werkzeug Daten? Steuert den Filter «nur Änderungen» im Protokoll. */
+    protected function aendernd(): bool
+    {
+        return false;
     }
 
     /** Wird von laravel/mcp beim Auflisten der Werkzeuge aufgerufen. */

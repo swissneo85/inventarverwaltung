@@ -27,3 +27,11 @@ Artisan::command('upload-links:prune', function () {
 // Läuft über schedule:work in supervisord (docker/supervisor.conf)
 Schedule::command('upload-links:prune')->hourly();
 Schedule::command('passport:purge')->daily()->at('04:30');
+
+// MCP-Protokoll: Einträge nach 180 Tagen löschen (App\Models\McpLog::AUFBEWAHRUNG_TAGE)
+Artisan::command('mcp-logs:prune', function () {
+    $anzahl = \App\Models\McpLog::where('created_at', '<', now()->subDays(\App\Models\McpLog::AUFBEWAHRUNG_TAGE))->delete();
+    $this->info("{$anzahl} alte MCP-Protokolleinträge gelöscht.");
+})->purpose('Alte Einträge im MCP-Protokoll löschen');
+
+Schedule::command('mcp-logs:prune')->daily()->at('04:45');
