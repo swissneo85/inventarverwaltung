@@ -483,6 +483,12 @@ Umbau:
 
 Reihenfolge: **3c zuerst** (kleinster Schritt, macht Scannen überhaupt erst brauchbar), dann 3b (Etiketten), dann 3a (Verschieben, nutzt den Scan).
 
+**Stand 3c (`fix/scan`, Version 1.5.1 zusammen mit `fix/mcp-protokoll-listen`):** umgesetzt, noch nicht gemergt.
+- `frontend/src/utils/scan.js` `resolveScan(text)`: `I12`/`B12`/`R12` (auch `b 12`, `B-12`), Adressen mit `/scan/{code}` oder `/items|boxes|rooms/{id}` von beliebiger Domain (nur der Pfad wird in der App geöffnet), sonst Token (16–64 Zeichen) → `POST /api/scan`. Fremde Adressen werden nur angezeigt.
+- `Scan.vue`: ein Ablauf für Kamera, Eingabe und `/scan/:token` (mit `watch`, `router.replace`), Enter funktioniert, «Letzte Scans» und die tote Ergebniskarte gestrichen, Domain aus dem Kommentar entfernt.
+- Nach dem Scan direkt die Box- bzw. Gegenstandsseite. Die Knöpfe «Gegenstand hineinlegen» / «In Box verschieben» kommen mit 3a.
+- Geprüft: `resolveScan` mit einem Node-Skript (13 Fälle). Von Hand auf iPhone und Android noch zu prüfen.
+
 ---
 
 ## 7. Entscheidungen und offene Fragen

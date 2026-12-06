@@ -40,4 +40,9 @@ class PersonenAuflisten extends InventarTool
     {
         return [];
     }
+
+    protected function protokollZusammenfassung(array $daten): ?string
+    {
+        return isset($daten['personen']) ? count($daten['personen']).' Personen' : null;
+    }
 }

@@ -55,9 +55,22 @@ abstract class InventarTool extends Tool
         }
 
         $fehler = $antwort instanceof Response && $antwort->isError();
-        $protokoll($fehler ? 'fehler' : 'ok', $antwort);
+        $protokoll(
+            $fehler ? 'fehler' : 'ok',
+            $antwort,
+            $fehler ? null : $this->protokollZusammenfassung(Protokoll::daten($antwort)),
+        );
 
         return $antwort;
+    }
+
+    /**
+     * Text für die Spalte «Was» im MCP-Protokoll, aus dem structuredContent.
+     * null: die erste Zeile der Antwort. Für Listen ohne Überschrift überschreiben («19 Räume»).
+     */
+    protected function protokollZusammenfassung(array $daten): ?string
+    {
+        return null;
     }
 
     /** Ändert das Werkzeug Daten? Steuert den Filter «nur Änderungen» im Protokoll. */
