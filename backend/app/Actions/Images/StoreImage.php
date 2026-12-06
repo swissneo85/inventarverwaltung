@@ -65,6 +65,23 @@ class StoreImage
         }
     }
 
+    /**
+     * Weiteres Foto, das dieselbe Datei wie $vorlage verwendet (ein Produktbild für
+     * mehrere gleiche Gegenstände). Die Datei bleibt, bis das letzte Foto mit diesem
+     * Pfad gelöscht ist (siehe ItemImage::booted()).
+     */
+    public function verweisen(Item|Box|Room $model, ItemImage $vorlage, array $zusatz = []): ItemImage
+    {
+        return $this->eintragen(
+            $model,
+            basename($vorlage->path),
+            $vorlage->filename,
+            $vorlage->mime_type,
+            (int) $vorlage->size,
+            $zusatz,
+        );
+    }
+
     private function eintragen(Item|Box|Room $model, string $name, string $dateiname, string $mime, int $groesse, array $zusatz = []): ItemImage
     {
         $maxOrder = $model->images()->max('sort_order') ?? -1;

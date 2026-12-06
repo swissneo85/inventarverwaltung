@@ -29,20 +29,9 @@ class StoreImageFromUrl
      */
     public function handle(Item $item, string $url, ?string $quelle = null, bool $alsTitelbild = false): array
     {
-        $geladen = $this->abruf->laden($url);
-        $bild = $this->bereinigung->bereinigen($geladen['inhalt'], $geladen['content_type']);
-
+        $bild = $this->laden($url);
         $foto = $this->speichern->handleInhalt(
-            $item,
-            $bild['inhalt'],
-            $bild['ext'],
-            $bild['mime'],
-            $this->dateiname($geladen['url'], $bild['ext']),
-            [
-                'herkunft' => ItemImage::HERKUNFT_PRODUKTBILD,
-                'quelle' => $quelle !== null && trim($quelle) !== '' ? mb_substr(trim($quelle), 0, 200) : null,
-                'quelle_url' => $url,
-            ],
+            $item, $bild['inhalt'], $bild['ext'], $bild['mime'], $bild['dateiname'], $this->zusatz($url, $quelle),
         );
 
         if ($alsTitelbild) {
@@ -50,6 +39,65 @@ class StoreImageFromUrl
         }
 
         return ['foto' => $foto->refresh(), 'breite' => $bild['breite'], 'hoehe' => $bild['hoehe']];
+    }
+
+    /**
+     * Ein Bild für mehrere Gegenstände: einmal laden und prüfen, die Datei einmal
+     * speichern, für jeden Gegenstand ein eigenes Foto (eigene Reihenfolge/Titelbild),
+     * das auf dieselbe Datei zeigt.
+     *
+     * @param  iterable<Item>  $items
+     * @return array{breite: int, hoehe: int, groesse: int, mime: string, fotos: array<int, ItemImage|string>}
+     *         fotos: Item-ID → Foto oder Grund, warum es nicht gespeichert wurde
+     *
+     * @throws ActionException wenn das Bild nicht geladen oder geprüft werden kann
+     */
+    public function handleMehrere(iterable $items, string $url, ?string $quelle = null, bool $alsTitelbild = false): array
+    {
+        $bild = $this->laden($url);
+        $zusatz = $this->zusatz($url, $quelle);
+
+        $vorlage = null;
+        $fotos = [];
+        foreach ($items as $item) {
+            try {
+                $foto = $vorlage === null
+                    ? $this->speichern->handleInhalt($item, $bild['inhalt'], $bild['ext'], $bild['mime'], $bild['dateiname'], $zusatz)
+                    : $this->speichern->verweisen($item, $vorlage, $zusatz);
+                $vorlage ??= $foto;
+
+                if ($alsTitelbild) {
+                    $this->alsErstes($item, $foto);
+                }
+                $fotos[$item->id] = $foto->refresh();
+            } catch (\Throwable $e) {
+                report($e);
+                $fotos[$item->id] = 'Speichern fehlgeschlagen';
+            }
+        }
+
+        return [
+            'breite' => $bild['breite'], 'hoehe' => $bild['hoehe'], 'groesse' => strlen($bild['inhalt']),
+            'mime' => $bild['mime'], 'fotos' => $fotos,
+        ];
+    }
+
+    /** Herunterladen, prüfen, neu kodieren. */
+    private function laden(string $url): array
+    {
+        $geladen = $this->abruf->laden($url);
+        $bild = $this->bereinigung->bereinigen($geladen['inhalt'], $geladen['content_type']);
+
+        return $bild + ['dateiname' => $this->dateiname($geladen['url'], $bild['ext'])];
+    }
+
+    private function zusatz(string $url, ?string $quelle): array
+    {
+        return [
+            'herkunft' => ItemImage::HERKUNFT_PRODUKTBILD,
+            'quelle' => $quelle !== null && trim($quelle) !== '' ? mb_substr(trim($quelle), 0, 200) : null,
+            'quelle_url' => $url,
+        ];
     }
 
     /** Neues Foto an die erste Stelle (Titelbild), die anderen rücken nach. */
