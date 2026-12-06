@@ -1,6 +1,6 @@
 # Plan: MCP-Server für die Inventarverwaltung
 
-Stand: 6. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Schritte 1 bis 6 sind gemergt und in Betrieb. Schritt 7 liegt auf dem Branch `feature/mcp-schreiben`, siehe Abschnitt 6.
+Stand: 6. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Schritte 1 bis 6 sind gemergt und in Betrieb. Schritt 7 liegt auf dem Branch `feature/mcp-schreiben`, Schritt 8 darauf aufbauend auf `feature/mcp-loeschen`, siehe Abschnitt 6.
 
 Adressen in diesem Dokument:
 - `APP_URL`: die bestehende Webseite (`inventar.<Domain>`)
@@ -380,6 +380,20 @@ Umgesetzt, noch nicht gemergt:
   - `gegenstand-bearbeiten` und `inbox-eintrag-erledigen` setzen keinen `status`; das kommt mit `gegenstaende-status-setzen` (Schritt 8).
 - Tests: Rechte (auch über HTTP), Annotationen, pro Werkzeug Normalfall und Fehlerfälle.
 
+### Stand Schritt 8 (`feature/mcp-loeschen`, baut auf Schritt 7 auf)
+
+Umgesetzt, noch nicht gemergt:
+- Nur `admin` (Basisklasse `AdminWerkzeug`), alle mit `destructiveHint`: `gegenstand-loeschen`, `box-loeschen`, `raum-loeschen`, `foto-loeschen`.
+- Ab `editor`, mit `destructiveHint`: `gegenstaende-verschieben` und `gegenstaende-status-setzen` (je höchstens 50, in einer Transaktion, alles oder nichts).
+- Bestätigung (Entscheid 14): Gegenstand, Box und Raum löschen verlangt zusätzlich `bestaetigung` = Name (ohne Gross/klein und doppelte Leerzeichen). `foto-loeschen` und die Massenänderungen haben nur den Hint.
+- Neue Actions: `Ziel` (Box, Raum oder Inbox), `MoveItem::toZiel`, `Items/MoveItems`, `Items/SetItemStatus`. `DeleteItem`, `DeleteBox` und `DeleteRoom` nehmen optional ein Ziel für Zubehör bzw. Inhalt.
+- **Die API verhält sich unverändert:** Gegenstand mit Zubehör, volle Box und voller Raum werden über die Webseite weiterhin nicht gelöscht. Nur die MCP-Werkzeuge verschieben Zubehör (an den Ort des Gegenstands, Entscheid 6) bzw. den Inhalt (`inhalt_nach`).
+- `box-loeschen` ohne `inhalt_nach` liefert bei voller Box die Inhaltsliste (höchstens 25 Zeilen). Gezählt und verschoben werden auch nicht aktive Gegenstände.
+- `raum-loeschen`: `inhalt_nach` nur `raum:…` oder `inbox`; Boxen ziehen samt Inhalt mit.
+- `gegenstaende-status-setzen`: ohne `datum` gilt heute; Status `aktiv` setzt Datum und Notiz zurück.
+- Noch nicht gebaut: `POST /api/items/move` für die Webseite (Block 3a); `MoveItems` ist dafür schon da.
+- Tests: Rechte pro Rolle, Annotationen, Bestätigung, Zubehör, Inhalt mit Ziel, Alles-oder-nichts, API unverändert.
+
 ### Block «Familien-Webseite» (nach Schritt 3, vor Schritt 4)
 
 Ziel: Die Familie (auch die Kinder) soll ohne Claude im Alltag mit der Webseite zurechtkommen: Box scannen, sehen was drin ist, Gegenstände in eine andere Box legen. Kein neues Konzept, nur die drei häufigsten Handgriffe einfach machen. **Nur geplant, nicht gebaut.**
@@ -457,10 +471,10 @@ Reihenfolge: **3c zuerst** (kleinster Schritt, macht Scannen überhaupt erst bra
 | 11 | Personen anlegen (früher offen 2) | Claude darf beim Verleihen eine neue Person anlegen (`person-anlegen`), aber nur mit vollem Namen: Ist der Name nicht eindeutig oder unbekannt, fragt Claude zuerst nach Vor- und Nachnamen. |
 | 12 | Scheduler (früher offen 4) | `schedule:work` im Container (supervisord) ist erlaubt, z. B. für `passport:purge` und `upload-links:prune`. |
 | 13 | Foto anzeigen | «Wie sieht I57 aus?» soll das Bild zeigen: `fotos-anzeigen` (Schritt 9), die Beschreibung muss solche Fragen treffen. |
+| 14 | Bestätigung beim Löschen (früher offen 1) | **Vorschlag umgesetzt, von Peter noch zu bestätigen:** Löschen von Gegenstand, Box und Raum verlangt `destructiveHint` und den Namen als `bestaetigung`; Foto löschen und Massenänderungen nur den Hint. |
 
 ### Noch offen
 
-1. **Bestätigung bei destruktiven Werkzeugen:** Reicht die Rückfrage von claude.ai (`destructiveHint`), oder soll das Werkzeug zusätzlich einen Parameter `bestaetigung` (Name bzw. Anzahl) verlangen? Vorschlag: beides beim Löschen, nur Hint bei Massenänderungen.
 3. **Mehrere Benutzer:** Soll sich nur Peter verbinden, oder auch weitere Familienmitglieder mit eigenem Konnektor? Technisch geht beides. Jeder sieht dann gemäss eigener Rolle.
 5. **VPN-Netz:** Welcher Adressbereich gehört in die Access-Lists für «VPN»? Das trägt Peter im NPM ein, es gehört nicht ins Repo.
 6. **Etikettendrucker (3b):** Welcher Drucker bzw. welche Klebeetiketten? Erst entscheiden, wenn die Papier-Version im Alltag läuft.

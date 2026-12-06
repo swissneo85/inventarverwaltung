@@ -7,14 +7,19 @@ use App\Mcp\Tools\BoxAnlegen;
 use App\Mcp\Tools\BoxAnzeigen;
 use App\Mcp\Tools\BoxenAuflisten;
 use App\Mcp\Tools\BoxInRaumStellen;
+use App\Mcp\Tools\BoxLoeschen;
 use App\Mcp\Tools\BoxUmbenennen;
 use App\Mcp\Tools\DokumenteAnzeigen;
+use App\Mcp\Tools\FotoLoeschen;
+use App\Mcp\Tools\GegenstaendeStatusSetzen;
 use App\Mcp\Tools\GegenstaendeSuchen;
+use App\Mcp\Tools\GegenstaendeVerschieben;
 use App\Mcp\Tools\GegenstandAnlegen;
 use App\Mcp\Tools\GegenstandAnzeigen;
 use App\Mcp\Tools\GegenstandBearbeiten;
 use App\Mcp\Tools\GegenstandInBoxLegen;
 use App\Mcp\Tools\GegenstandInRaumLegen;
+use App\Mcp\Tools\GegenstandLoeschen;
 use App\Mcp\Tools\GegenstandVerleihen;
 use App\Mcp\Tools\GegenstandZuruecknehmen;
 use App\Mcp\Tools\InboxAnzeigen;
@@ -26,6 +31,7 @@ use App\Mcp\Tools\PersonenAuflisten;
 use App\Mcp\Tools\RaeumeAuflisten;
 use App\Mcp\Tools\RaumAnlegen;
 use App\Mcp\Tools\RaumAnzeigen;
+use App\Mcp\Tools\RaumLoeschen;
 use App\Mcp\Tools\RaumUmbenennen;
 use App\Mcp\Tools\ZubehoerZuordnen;
 use Laravel\Mcp\Server;
@@ -34,7 +40,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Attributes\Version;
 
 #[Name('Inventar')]
-#[Version('0.3.0')]
+#[Version('0.4.0')]
 #[Instructions(<<<'MD'
     Inventarverwaltung einer Familie: Gegenstände liegen lose in einem Raum, in einer Box
     oder gehören als Zubehör zu einem anderen Gegenstand. Neue Gegenstände ohne Ort liegen in der Inbox.
@@ -46,6 +52,7 @@ use Laravel\Mcp\Server\Attributes\Version;
 
     Vor dem Anlegen prüfen, ob es Gegenstand, Box, Raum, Kategorie oder Person schon gibt.
     Personen nur mit vollem Namen anlegen; bei nur einem Vornamen zuerst nachfragen.
+    Löschen und Massenänderungen nur nach ausdrücklicher Zustimmung des Benutzers.
     Antworte dem Benutzer auf Deutsch.
     MD)]
 class InventarServer extends Server
@@ -82,5 +89,15 @@ class InventarServer extends Server
         RaumUmbenennen::class,
         KategorieAnlegen::class,
         PersonAnlegen::class,
+
+        // Massenänderungen (editor, admin; destruktiv markiert)
+        GegenstaendeVerschieben::class,
+        GegenstaendeStatusSetzen::class,
+
+        // Löschen (nur admin)
+        GegenstandLoeschen::class,
+        BoxLoeschen::class,
+        RaumLoeschen::class,
+        FotoLoeschen::class,
     ];
 }
