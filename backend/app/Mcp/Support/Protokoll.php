@@ -43,8 +43,7 @@ class Protokoll
         try {
             $objekte = self::kennungenAusEingaben($eingaben);
             if ($aendernd && $antwort instanceof ResponseFactory && $status === 'ok') {
-                $daten = $antwort->mergeStructuredContent([])['structuredContent'] ?? [];
-                $objekte = array_merge($objekte, self::kennungenAusDaten($daten));
+                $objekte = array_merge($objekte, self::kennungenAusDaten(self::daten($antwort)));
             }
 
             self::schreiben([
@@ -83,6 +82,14 @@ class Protokoll
         } catch (Throwable $e) {
             Log::warning('MCP-Protokoll konnte nicht geschrieben werden: '.$e->getMessage());
         }
+    }
+
+    /** structuredContent einer Antwort (laravel/mcp hat dafür keinen Getter). */
+    public static function daten(Response|ResponseFactory|null $antwort): array
+    {
+        return $antwort instanceof ResponseFactory
+            ? ($antwort->mergeStructuredContent([])['structuredContent'] ?? [])
+            : [];
     }
 
     private static function schreiben(array $werte): void
@@ -153,10 +160,14 @@ class Protokoll
         if ($text === '') {
             return null;
         }
-        // «Angelegt:» allein sagt nichts, dann die nächste Zeile dazu
+        // «Angelegt:» allein sagt nichts, dann die nächste Zeile dazu.
+        // «5 Boxen:» genügt, die Liste darunter gehört nicht ins Protokoll.
         $zeilen = preg_split('/\R/', $text);
+        if (preg_match('/^\S+:$/u', $zeilen[0]) && isset($zeilen[1])) {
+            return $zeilen[0].' '.$zeilen[1];
+        }
 
-        return str_ends_with($zeilen[0], ':') && isset($zeilen[1]) ? $zeilen[0].' '.$zeilen[1] : $zeilen[0];
+        return rtrim($zeilen[0], ':');
     }
 
     /** Lange Texte kürzen, damit das Protokoll klein bleibt. */

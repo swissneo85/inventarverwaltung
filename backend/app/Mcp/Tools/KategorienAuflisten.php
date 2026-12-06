@@ -78,4 +78,13 @@ class KategorienAuflisten extends InventarTool
     {
         return [];
     }
+
+    protected function protokollZusammenfassung(array $daten): ?string
+    {
+        $zaehlen = function (array $knoten) use (&$zaehlen): int {
+            return array_sum(array_map(fn (array $k) => 1 + $zaehlen($k['unterkategorien'] ?? []), $knoten));
+        };
+
+        return isset($daten['kategorien']) ? $zaehlen($daten['kategorien']).' Kategorien' : null;
+    }
 }

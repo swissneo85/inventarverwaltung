@@ -180,4 +180,23 @@ class McpProtokollTest extends McpTestCase
         $this->assertSame(1, McpLog::count());
         $this->assertDatabaseMissing('mcp_logs', ['id' => $alt->id]);
     }
+
+    public function test_listen_haben_eine_anzahl_als_zusammenfassung(): void
+    {
+        \App\Models\Room::factory()->count(3)->create();
+        $ober = \App\Models\Category::factory()->create();
+        \App\Models\Category::factory()->create(['parent_id' => $ober->id]);
+        \Database\Factories\PersonFactory::new()->count(2)->create();
+        Box::factory()->count(2)->create();
+        $user = $this->mcpUser('admin');
+
+        foreach ([RaeumeAuflisten::class, \App\Mcp\Tools\KategorienAuflisten::class, \App\Mcp\Tools\PersonenAuflisten::class, \App\Mcp\Tools\BoxenAuflisten::class] as $werkzeug) {
+            InventarServer::actingAs($user)->tool($werkzeug, [])->assertOk();
+        }
+
+        $this->assertSame(
+            [\App\Models\Room::count().' Räume', '2 Kategorien', '2 Personen', '2 Boxen'],
+            McpLog::orderBy('id')->pluck('zusammenfassung')->all(),
+        );
+    }
 }

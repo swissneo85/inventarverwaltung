@@ -53,4 +53,9 @@ class RaeumeAuflisten extends InventarTool
     {
         return [];
     }
+
+    protected function protokollZusammenfassung(array $daten): ?string
+    {
+        return isset($daten['raeume']) ? count($daten['raeume']).' Räume' : null;
+    }
 }
