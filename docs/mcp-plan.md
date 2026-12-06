@@ -1,6 +1,6 @@
 # Plan: MCP-Server für die Inventarverwaltung
 
-Stand: 6. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Schritte 1 bis 6 sind gemergt und in Betrieb. Schritt 7 liegt auf dem Branch `feature/mcp-schreiben`, Schritt 8 darauf aufbauend auf `feature/mcp-loeschen`, siehe Abschnitt 6.
+Stand: 6. Dezember 2026, mit den Entscheidungen von Peter (Abschnitt 7). Schritte 1 bis 6 sind gemergt und in Betrieb. Schritt 7 liegt auf dem Branch `feature/mcp-schreiben`, Schritt 8 darauf aufbauend auf `feature/mcp-loeschen`, Schritt 9 auf `feature/mcp-fotos`, siehe Abschnitt 6.
 
 Adressen in diesem Dokument:
 - `APP_URL`: die bestehende Webseite (`inventar.<Domain>`)
@@ -393,6 +393,15 @@ Umgesetzt, noch nicht gemergt:
 - `gegenstaende-status-setzen`: ohne `datum` gilt heute; Status `aktiv` setzt Datum und Notiz zurück.
 - Noch nicht gebaut: `POST /api/items/move` für die Webseite (Block 3a); `MoveItems` ist dafür schon da.
 - Tests: Rechte pro Rolle, Annotationen, Bestätigung, Zubehör, Inhalt mit Ziel, Alles-oder-nichts, API unverändert.
+
+### Stand Schritt 9 (`feature/mcp-fotos`, baut auf Schritt 8 auf)
+
+Umgesetzt, noch nicht gemergt:
+- Dockerfile: Imagick (PECL) mit `imagemagick-jpeg`, `-heic` und `-webp` aus Alpine. Der Build bricht ab, wenn JPEG oder HEIC fehlen. **Nicht lokal gebaut** (kein Docker auf dem PC): Der erste echte Build läuft nach dem Merge auf `main`. Schlägt er fehl, entsteht kein neues Image und `deploy.sh` wartet vergeblich; Produktion bleibt auf dem alten Image.
+- `Support/ResizedImage`: lange Kante 512 oder 1024 px, nie vergrössert, EXIF-Drehung, Metadaten entfernt (GPS), JPEG-Qualität 75, nur das erste Bild (HEIC-Serien, GIF). Zwischenspeicher auf der Disk `local` unter `thumbs/{foto-id}-{kante}.jpg` (im Container `storage/app/private/thumbs`, nicht auf dem NAS); wird beim Löschen des Fotos mitgelöscht. Ohne Imagick (lokal) übernimmt GD für JPEG/PNG/GIF/WebP, aber kein HEIC.
+- Werkzeug `fotos-anzeigen` (alle Rollen, nur lesend, Kategorie-Rechte): `gegenstand`, `max` (Standard 3, höchstens 6), `ab` (blättern), `groesse` (`klein`/`mittel`). Antwort: eine Textzeile mit Foto-IDs und «Weitere mit ab=…», dann die Bilder. Fehlt eine Datei, steht das im Text, die übrigen Bilder kommen trotzdem. Die Beschreibung nennt «Wie sieht I57 aus?» (Entscheid 13).
+- CI (`tests.yml`) installiert zusätzlich `imagick`; dort laufen die Tests über Imagick, lokal über GD.
+- **Noch offen:** mit echten Handyfotos (HEIC vom iPhone, hochkant) in claude.ai prüfen, ob 3 × 1024 px gut durchgehen und die Drehung stimmt.
 
 ### Block «Familien-Webseite» (nach Schritt 3, vor Schritt 4)
 

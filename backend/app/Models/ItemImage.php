@@ -33,6 +33,7 @@ class ItemImage extends Model
     {
         static::deleting(function (ItemImage $image) {
             Storage::disk('public')->delete($image->path);
+            \App\Support\ResizedImage::forget($image->id);
         });
     }
 }

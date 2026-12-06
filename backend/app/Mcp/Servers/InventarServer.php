@@ -11,6 +11,7 @@ use App\Mcp\Tools\BoxLoeschen;
 use App\Mcp\Tools\BoxUmbenennen;
 use App\Mcp\Tools\DokumenteAnzeigen;
 use App\Mcp\Tools\FotoLoeschen;
+use App\Mcp\Tools\FotosAnzeigen;
 use App\Mcp\Tools\GegenstaendeStatusSetzen;
 use App\Mcp\Tools\GegenstaendeSuchen;
 use App\Mcp\Tools\GegenstaendeVerschieben;
@@ -40,7 +41,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Attributes\Version;
 
 #[Name('Inventar')]
-#[Version('0.4.0')]
+#[Version('0.5.0')]
 #[Instructions(<<<'MD'
     Inventarverwaltung einer Familie: Gegenstände liegen lose in einem Raum, in einer Box
     oder gehören als Zubehör zu einem anderen Gegenstand. Neue Gegenstände ohne Ort liegen in der Inbox.
@@ -63,6 +64,7 @@ class InventarServer extends Server
         // Lesen (alle Rollen)
         GegenstaendeSuchen::class,
         GegenstandAnzeigen::class,
+        FotosAnzeigen::class,
         DokumenteAnzeigen::class,
         AusgelieheneAnzeigen::class,
         InboxAnzeigen::class,

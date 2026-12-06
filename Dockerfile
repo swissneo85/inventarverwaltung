@@ -16,6 +16,16 @@ ARG APP_VERSION=dev
 RUN apk add --no-cache nginx sqlite sqlite-dev curl supervisor nodejs npm git unzip zip libzip-dev \
     && docker-php-ext-install pdo_sqlite pdo_mysql zip
 
+# Imagick mit JPEG, HEIC und WebP: verkleinerte Fotos für Claude (MCP fotos-anzeigen).
+# Build bricht ab, wenn JPEG oder HEIC fehlen.
+RUN apk add --no-cache imagemagick imagemagick-jpeg imagemagick-heic imagemagick-webp \
+    && apk add --no-cache --virtual .imagick-build $PHPIZE_DEPS imagemagick-dev \
+    && pecl install imagick \
+    && docker-php-ext-enable imagick \
+    && apk del .imagick-build \
+    && php -r '$f = Imagick::queryFormats(); exit(in_array("JPEG", $f) && in_array("HEIC", $f) ? 0 : 1);' \
+    || (echo "Imagick ohne JPEG- oder HEIC-Unterstützung" && exit 1)
+
 # Install Composer
 RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer
 
