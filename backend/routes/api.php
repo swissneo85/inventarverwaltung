@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\PersonController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\LoginLogController;
+use App\Http\Controllers\Api\McpLogController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\ImageController;
@@ -175,6 +176,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/logs/login', [LoginLogController::class, 'index']);
         Route::get('/logs/login/failed', [LoginLogController::class, 'failed']);
         Route::get('/logs/login/stats', [LoginLogController::class, 'stats']);
+        Route::get('/logs/mcp', [McpLogController::class, 'index']);
+        Route::get('/logs/mcp/filter', [McpLogController::class, 'filter']);
 
         // Backup & Wiederherstellung
         Route::post('/admin/backup/create', [BackupController::class, 'create']);

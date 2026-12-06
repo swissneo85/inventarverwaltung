@@ -416,6 +416,17 @@ Umgesetzt, noch nicht gemergt. **Migration (neue Tabelle `upload_links`): vor de
 - **Erreichbarkeit:** Die Seite liegt auf `APP_URL`, also hinter der Access-List «Heimnetz und VPN». Am Handy funktioniert der Link nur im WLAN zu Hause oder mit VPN.
 - Tests: Werkzeug, Seite, Header, mehrmaliges Hochladen bis zur Grenze, zu viele Dateien, PDF als Dokument, falscher Dateityp, deaktivierter/herabgestufter Benutzer, gelöschter Gegenstand, MCP-Host, Aufräumen, Scheduler.
 
+### MCP-Protokoll (`feature/mcp-protokoll`, Version 1.5.0)
+
+Umgesetzt, noch nicht gemergt. **Migration (neue Tabelle `mcp_logs`): vor dem Deploy Proxmox-Snapshot.**
+- Das Login-Protokoll zeigt nur die OAuth-Anmeldung (danach erneuert sich das Token monatelang selbst). Neu kommt jeder Werkzeugaufruf ins Protokoll, auch lesende.
+- Geschrieben an einer Stelle: `InventarTool::handle` → `App\Mcp\Support\Protokoll`. Pro Aufruf: Zeit, Benutzer, Werkzeug, `aendernd` (alle `SchreibendesWerkzeug`/`AdminWerkzeug`), Status `ok` / `abgelehnt` (keine Berechtigung, Bestätigung fehlt: `BestaetigungFehlt`) / `fehler` (fachlicher Fehler oder Serverfehler), betroffene Kennungen (aus den Eingaben, bei Änderungen auch aus der Antwort, z. B. die Nummer eines neuen Gegenstands), erste Zeile der Antwort, Eingaben (Texte auf 200 Zeichen gekürzt), OAuth-Client, IP. Ein Fehler beim Protokollieren lässt den Aufruf nie scheitern.
+- Uploads über `/u/{token}` kommen als Werkzeug `upload-link` dazu («2 × Foto zu I57 hochgeladen»).
+- API `GET /api/logs/mcp` (Filter `user_id`, `werkzeug`, `nur_aenderungen`, `status`, `days`) und `GET /api/logs/mcp/filter`, nur Admin.
+- Webseite: Menüpunkt «Login-Protokoll» heisst jetzt «Protokolle», mit Reitern «Logins» und «Claude (MCP)». Kennungen sind Links, ein Klick auf die Zeile zeigt Eingaben, Programm und IP.
+- Aufbewahrung 180 Tage: `mcp-logs:prune` täglich 04:45.
+- Tests: `tests/Feature/Mcp/McpProtokollTest.php`.
+
 ### Block «Familien-Webseite» (nach Schritt 3, vor Schritt 4)
 
 Ziel: Die Familie (auch die Kinder) soll ohne Claude im Alltag mit der Webseite zurechtkommen: Box scannen, sehen was drin ist, Gegenstände in eine andere Box legen. Kein neues Konzept, nur die drei häufigsten Handgriffe einfach machen. **Nur geplant, nicht gebaut.**

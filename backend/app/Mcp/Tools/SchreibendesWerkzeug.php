@@ -18,6 +18,11 @@ abstract class SchreibendesWerkzeug extends InventarTool
         return (bool) $user?->canEdit();
     }
 
+    protected function aendernd(): bool
+    {
+        return true;
+    }
+
     /** «Gespeichert: I42 Bohrmaschine · …» plus alle Felder als structuredContent. */
     protected function gegenstandAntwort(string $einleitung, Item $item, User $user): ResponseFactory
     {

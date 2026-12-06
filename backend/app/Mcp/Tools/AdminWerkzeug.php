@@ -2,7 +2,7 @@
 
 namespace App\Mcp\Tools;
 
-use App\Actions\ActionException;
+use App\Actions\BestaetigungFehlt;
 use App\Models\User;
 
 /**
@@ -17,13 +17,13 @@ abstract class AdminWerkzeug extends SchreibendesWerkzeug
         return (bool) $user?->canDelete();
     }
 
-    /** @throws ActionException wenn «bestaetigung» nicht der Name ist */
+    /** @throws BestaetigungFehlt wenn «bestaetigung» nicht der Name ist */
     protected function pruefeBestaetigung(string $name, mixed $bestaetigung): void
     {
         $normal = fn (string $s) => mb_strtolower(trim(preg_replace('/\s+/u', ' ', $s)));
 
         if (! is_string($bestaetigung) || $normal($bestaetigung) !== $normal($name)) {
-            throw new ActionException("Nicht gelöscht. Frage den Benutzer, ob «{$name}» wirklich gelöscht werden soll, und gib dann den Namen genau so als bestaetigung an.", 422);
+            throw new BestaetigungFehlt("Nicht gelöscht. Frage den Benutzer, ob «{$name}» wirklich gelöscht werden soll, und gib dann den Namen genau so als bestaetigung an.", 422);
         }
     }
 }

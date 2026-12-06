@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Web;
 use App\Actions\ActionException;
 use App\Actions\UploadLinks\UseUploadLink;
 use App\Http\Controllers\Controller;
+use App\Mcp\Support\Protokoll;
 use App\Models\UploadLink;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -56,15 +57,22 @@ class UploadLinkController extends Controller
             return $this->ohneCache(redirect()->to("/u/{$token}")->withErrors($validator));
         }
 
+        $kennung = $link->item?->display_id ?? '';
+        $artText = UseUploadLink::ARTEN[$art];
+
         try {
             $anzahl = $use->handle($link, array_values($request->file('dateien')), $art);
         } catch (ActionException $e) {
+            Protokoll::upload($link->user, $kennung, "{$artText}: ".$e->getMessage(), 'fehler');
+
             if ($e->status === 410 || $e->status === 403) {
                 return $this->abgelaufen($e->getMessage());
             }
 
             return $this->ohneCache(redirect()->to("/u/{$token}")->withErrors(['dateien' => $e->getMessage()]));
         }
+
+        Protokoll::upload($link->user, $kennung, "{$anzahl} × {$artText} zu {$kennung} hochgeladen");
 
         $text = $anzahl === 1 ? '1 Datei hochgeladen.' : "{$anzahl} Dateien hochgeladen.";
 
