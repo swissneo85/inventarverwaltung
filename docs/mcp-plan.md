@@ -504,13 +504,16 @@ Reihenfolge: **3c zuerst** (kleinster Schritt, macht Scannen überhaupt erst bra
 | 11 | Personen anlegen (früher offen 2) | Claude darf beim Verleihen eine neue Person anlegen (`person-anlegen`), aber nur mit vollem Namen: Ist der Name nicht eindeutig oder unbekannt, fragt Claude zuerst nach Vor- und Nachnamen. |
 | 12 | Scheduler (früher offen 4) | `schedule:work` im Container (supervisord) ist erlaubt, z. B. für `passport:purge` und `upload-links:prune`. |
 | 13 | Foto anzeigen | «Wie sieht I57 aus?» soll das Bild zeigen: `fotos-anzeigen` (Schritt 9), die Beschreibung muss solche Fragen treffen. |
-| 14 | Bestätigung beim Löschen (früher offen 1) | **Vorschlag umgesetzt, von Peter noch zu bestätigen:** Löschen von Gegenstand, Box und Raum verlangt `destructiveHint` und den Namen als `bestaetigung`; Foto löschen und Massenänderungen nur den Hint. |
+| 14 | Bestätigung beim Löschen (früher offen 1) | Bestätigt (06.12.2026): Löschen von Gegenstand, Box und Raum verlangt `destructiveHint` und den Namen als `bestaetigung`; Foto löschen und Massenänderungen nur den Hint. |
+
+| 15 | Mehrere Benutzer (früher offen 3) | Nur Peter verbindet sich mit dem MCP-Konnektor. Die Familie benutzt die Webseite. |
+| 16 | VPN-Netz (früher offen 5) | Erledigt: Peter hat den Adressbereich im NPM in die Access-Lists eingetragen (nicht im Repo). |
+
+Erprobt (06.12.2026): Werkzeuge über claude.ai (suchen, bearbeiten, in Raum legen) und Upload-Link vom PC.
 
 ### Noch offen
 
-3. **Mehrere Benutzer:** Soll sich nur Peter verbinden, oder auch weitere Familienmitglieder mit eigenem Konnektor? Technisch geht beides. Jeder sieht dann gemäss eigener Rolle.
-5. **VPN-Netz:** Welcher Adressbereich gehört in die Access-Lists für «VPN»? Das trägt Peter im NPM ein, es gehört nicht ins Repo.
-6. **Etikettendrucker (3b):** Welcher Drucker bzw. welche Klebeetiketten? Erst entscheiden, wenn die Papier-Version im Alltag läuft.
+6. **Etikettendrucker (3b):** Welcher Drucker bzw. welche Klebeetiketten? Bewusst zurückgestellt, bis die Papier-Version im Alltag läuft.
 
 ---
 
