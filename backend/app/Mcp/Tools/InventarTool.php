@@ -4,6 +4,7 @@ namespace App\Mcp\Tools;
 
 use App\Actions\ActionException;
 use App\Models\McpUser;
+use App\Models\User;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
 use Laravel\Mcp\ResponseFactory;
@@ -12,16 +13,35 @@ use Laravel\Mcp\Server\Tool;
 /**
  * Grundlage aller Werkzeuge: fachliche Fehler (ActionException) gehen als
  * verständlicher Text an Claude statt als Serverfehler.
+ *
+ * Rechte: erlaubt() entscheidet, ob der Benutzer das Werkzeug sieht (shouldRegister)
+ * und aufrufen darf (handle). Lesende Werkzeuge sind für alle Rollen da,
+ * SchreibendesWerkzeug verlangt editor/admin, AdminWerkzeug admin.
  */
 abstract class InventarTool extends Tool
 {
     public function handle(Request $request): Response|ResponseFactory
     {
+        if (! $this->erlaubt($request->user())) {
+            return Response::error('Keine Berechtigung: Deine Rolle darf dieses Werkzeug nicht benutzen.');
+        }
+
         try {
             return $this->ausfuehren($request);
         } catch (ActionException $e) {
             return Response::error($e->getMessage());
         }
+    }
+
+    /** Wird von laravel/mcp beim Auflisten der Werkzeuge aufgerufen. */
+    public function shouldRegister(): bool
+    {
+        return $this->erlaubt(auth()->user());
+    }
+
+    protected function erlaubt(?User $user): bool
+    {
+        return $user !== null;
     }
 
     abstract protected function ausfuehren(Request $request): Response|ResponseFactory;
