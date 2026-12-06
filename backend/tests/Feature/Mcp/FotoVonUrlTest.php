@@ -559,4 +559,170 @@ class FotoVonUrlTest extends McpTestCase
 
         $this->aufruf(['gegenstand' => $item->id])->assertHasErrors(['url fehlt']);
     }
+
+    // ─── Ein Bild für mehrere Gegenstände ───────────────────────────────
+
+    public function test_ein_download_eine_datei_fuer_mehrere_gegenstaende(): void
+    {
+        $shellys = Item::factory()->count(3)->sequence(fn ($s) => ['name' => 'Shelly Plus 1PM Mini '.($s->index + 1)])->create();
+        $this->bildUnter('https://bilder.example.ch/shelly.png', self::png(400, 300));
+
+        $this->aufruf([
+            'gegenstaende' => $shellys->map(fn (Item $i) => "I{$i->id}")->all(),
+            'url' => 'https://bilder.example.ch/shelly.png',
+            'quelle' => 'Galaxus Produktbild',
+        ])
+            ->assertOk()
+            ->assertSee('Produktbild einmal geladen und 3 Gegenständen zugeordnet')
+            ->assertSee('eine gemeinsame Datei, 400 × 300 px')
+            ->assertSee("- I{$shellys[0]->id} Shelly Plus 1PM Mini 1: Foto")
+            ->assertSee('Kontingent: noch 9 von 10 in dieser Minute.');
+
+        Http::assertSentCount(1);
+        $this->assertCount(1, $this->aufrufe);
+
+        $fotos = ItemImage::orderBy('id')->get();
+        $this->assertCount(3, $fotos);
+        $this->assertSame($shellys->pluck('id')->all(), $fotos->pluck('imageable_id')->all());
+        $this->assertCount(1, $fotos->pluck('path')->unique(), 'alle Fotos zeigen auf dieselbe Datei');
+        $this->assertCount(1, Storage::disk('public')->allFiles());
+        foreach ($fotos as $foto) {
+            $this->assertSame(ItemImage::HERKUNFT_PRODUKTBILD, $foto->herkunft);
+            $this->assertSame('Galaxus Produktbild', $foto->quelle);
+            $this->assertSame('https://bilder.example.ch/shelly.png', $foto->quelle_url);
+        }
+    }
+
+    public function test_mehrere_zaehlen_als_ein_upload(): void
+    {
+        $this->freezeTime();
+        $items = Item::factory()->count(12)->create();
+        $editor = $this->mcpUser('editor');
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png(20, 20));
+
+        InventarServer::actingAs($editor)->tool(FotoVonUrlHinzufuegen::class, [
+            'gegenstaende' => $items->pluck('id')->all(), 'url' => 'https://bilder.example.ch/a.png',
+        ])->assertOk()->assertSee('12 Gegenständen zugeordnet')->assertSee('Kontingent: noch 9 von 10');
+
+        $this->assertSame(12, ItemImage::count());
+    }
+
+    public function test_unbekannte_und_doppelte_werden_uebersprungen(): void
+    {
+        [$a, $b] = Item::factory()->count(2)->create();
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+
+        $this->aufruf([
+            'gegenstaende' => ["I{$a->id}", 'I99999', (string) $a->id, $b->id],
+            'url' => 'https://bilder.example.ch/a.png',
+        ])
+            ->assertOk()
+            ->assertSee('2 Gegenständen zugeordnet')
+            ->assertSee('2 übersprungen.')
+            ->assertSee('- I99999: übersprungen (Gegenstand «I99999» nicht gefunden)')
+            ->assertSee("übersprungen (doppelt angegeben (I{$a->id}))");
+
+        $this->assertSame([$a->id, $b->id], ItemImage::orderBy('id')->pluck('imageable_id')->all());
+        Http::assertSentCount(1);
+    }
+
+    public function test_nur_unbekannte_gegenstaende_laedt_nichts(): void
+    {
+        $this->aufruf(['gegenstaende' => ['I99998', 'I99999'], 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertHasErrors(['Keiner der Gegenstände', 'I99998: übersprungen', 'Nichts geladen', 'Kontingent: noch 10 von 10']);
+
+        Http::assertNothingSent();
+        $this->assertSame(0, ItemImage::count());
+    }
+
+    public function test_fehler_beim_laden_gilt_fuer_alle_und_zaehlt_nicht(): void
+    {
+        $items = Item::factory()->count(3)->create();
+        $this->bildUnter('https://bilder.example.ch/seite', '<html></html>', 'text/html');
+
+        $this->aufruf(['gegenstaende' => $items->pluck('id')->all(), 'url' => 'https://bilder.example.ch/seite'])
+            ->assertHasErrors(['kein Bild', 'Kontingent: noch 10 von 10']);
+
+        $this->assertSame(0, ItemImage::count());
+    }
+
+    public function test_titelbild_fuer_alle(): void
+    {
+        $items = Item::factory()->count(2)->create();
+        foreach ($items as $item) {
+            ItemImage::create([
+                'imageable_type' => Item::class, 'imageable_id' => $item->id, 'filename' => 'alt.jpg',
+                'path' => "images/alt-{$item->id}.jpg", 'mime_type' => 'image/jpeg', 'size' => 1, 'sort_order' => 0,
+            ]);
+        }
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+
+        $this->aufruf(['gegenstaende' => $items->pluck('id')->all(), 'url' => 'https://bilder.example.ch/a.png', 'als_titelbild' => true])
+            ->assertOk()->assertSee('Jeweils als Titelbild.');
+
+        foreach ($items as $item) {
+            $this->assertSame(ItemImage::HERKUNFT_PRODUKTBILD, $item->images()->first()->herkunft);
+        }
+    }
+
+    public function test_gegenstand_und_gegenstaende_gleichzeitig_ist_ein_fehler(): void
+    {
+        $item = Item::factory()->create();
+
+        $this->aufruf(['gegenstand' => $item->id, 'gegenstaende' => [$item->id], 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertHasErrors(['Entweder gegenstand (ein Gegenstand) oder gegenstaende (mehrere gleiche Gegenstände) angeben, nicht beides.']);
+
+        $this->aufruf(['url' => 'https://bilder.example.ch/a.png'])
+            ->assertHasErrors(['Gegenstand fehlt']);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_hoechstens_50_gegenstaende(): void
+    {
+        $this->aufruf(['gegenstaende' => range(1, 51), 'url' => 'https://bilder.example.ch/a.png'])
+            ->assertHasErrors(['Höchstens 50 Gegenstände pro Aufruf.']);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_viewer_darf_auch_mehrere_nicht(): void
+    {
+        $item = Item::factory()->create();
+
+        $this->aufruf(['gegenstaende' => [$item->id], 'url' => 'https://bilder.example.ch/a.png'], 'viewer')
+            ->assertHasErrors();
+
+        Http::assertNothingSent();
+    }
+
+    public function test_gemeinsame_datei_bleibt_bis_zum_letzten_foto(): void
+    {
+        [$a, $b] = Item::factory()->count(2)->create();
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+        $this->aufruf(['gegenstaende' => [$a->id, $b->id], 'url' => 'https://bilder.example.ch/a.png'])->assertOk();
+
+        [$fotoA, $fotoB] = ItemImage::orderBy('id')->get();
+        $pfad = $fotoA->path;
+
+        $fotoA->delete();
+        Storage::disk('public')->assertExists($pfad);
+        $this->assertSame(1, $b->images()->count());
+
+        $fotoB->delete();
+        Storage::disk('public')->assertMissing($pfad);
+    }
+
+    public function test_gegenstand_loeschen_entfernt_geteilte_datei_nicht(): void
+    {
+        [$a, $b] = Item::factory()->count(2)->create();
+        $this->bildUnter('https://bilder.example.ch/a.png', self::png());
+        $this->aufruf(['gegenstaende' => [$a->id, $b->id], 'url' => 'https://bilder.example.ch/a.png'])->assertOk();
+        $pfad = ItemImage::first()->path;
+
+        $a->delete();
+
+        Storage::disk('public')->assertExists($pfad);
+        $this->assertSame(1, ItemImage::count());
+    }
 }

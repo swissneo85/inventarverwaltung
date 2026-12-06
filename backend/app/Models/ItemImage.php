@@ -39,7 +39,11 @@ class ItemImage extends Model
     protected static function booted(): void
     {
         static::deleting(function (ItemImage $image) {
-            Storage::disk('public')->delete($image->path);
+            // Produktbilder können sich eine Datei teilen: erst das letzte Foto löscht sie.
+            $geteilt = static::where('path', $image->path)->whereKeyNot($image->getKey())->exists();
+            if (! $geteilt) {
+                Storage::disk('public')->delete($image->path);
+            }
             \App\Support\ResizedImage::forget($image->id);
         });
     }
