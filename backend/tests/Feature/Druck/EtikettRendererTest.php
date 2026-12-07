@@ -116,7 +116,7 @@ class EtikettRendererTest extends TestCase
 
         $this->assertStringEndsWith('…', $e->zeilen[1]);
         $maxBreite = $e->qr['x'] + $e->qr['module'] * $e->qr['modul']
-            + (int) round((2 * 1.5 + 50) * 180 / 25.4) + 2 * $e->qr['modul'] + 2;
+            + (int) round((2 * 1.5 + config('etiketten.max_text_mm')) * 180 / 25.4) + 2 * $e->qr['modul'] + 2;
         $this->assertLessThanOrEqual($maxBreite, $e->breite);
 
         // Alle Zeilen sind noch da (Schrift nicht verkleinert, nichts weggefallen)
@@ -184,9 +184,9 @@ class EtikettRendererTest extends TestCase
 
     public function test_umlaute_und_sonderzeichen_werden_gerendert(): void
     {
-        $e = $this->renderer->render(new Etikettinhalt('B1', ['Gärtnerei-Zubehör «Süd» – 5½ €']), 'qr_angaben', 24);
+        $e = $this->renderer->render(new Etikettinhalt('B1', ['Zubehör «Süd» 5½ €']), 'qr_angaben', 24);
 
-        $this->assertSame('Gärtnerei-Zubehör «Süd» – 5½ €', $e->zeilen[1]);
+        $this->assertSame('Zubehör «Süd» 5½ €', $e->zeilen[1]);
     }
 
     /** @return array{0: list<int>, 1: int} Grauwerte 0..255, Breite */

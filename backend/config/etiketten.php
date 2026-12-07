@@ -54,7 +54,7 @@ return [
     'max_schrift_px' => 30,
 
     // Breite des Textblocks höchstens (danach wird gekürzt, «…»)
-    'max_text_mm' => (float) env('ETIKETT_MAX_TEXT_MM', 50),
+    'max_text_mm' => (float) env('ETIKETT_MAX_TEXT_MM', 60),
 
     // Abstand zwischen QR-Code und Text sowie rechter Rand hinter dem Text
     'abstand_mm' => 1.5,

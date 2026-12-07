@@ -180,10 +180,11 @@ class DruckApiTest extends TestCase
         $this->actingAsRole('viewer');
         $mit = Item::factory()->create(['etikett_gedruckt_am' => now()]);
         $ohne = Item::factory()->create();
-        Box::factory()->create(['etikett_gedruckt_am' => now()]);
-        $boxOhne = Box::factory()->create();
-        Room::factory()->create(['etikett_gedruckt_am' => now()]);
+        // Die Box-Factory legt sonst je Box einen Raum an
+        $raumMit = Room::factory()->create(['etikett_gedruckt_am' => now()]);
         $raumOhne = Room::factory()->create();
+        Box::factory()->create(['room_id' => $raumMit->id, 'etikett_gedruckt_am' => now()]);
+        $boxOhne = Box::factory()->create(['room_id' => $raumMit->id]);
 
         $ids = collect($this->getJson('/api/items?no_label=1&status=alle')->json('data.data'))->pluck('id')->all();
         $this->assertSame([$ohne->id], $ids);
