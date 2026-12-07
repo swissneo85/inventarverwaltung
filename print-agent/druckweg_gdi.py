@@ -21,7 +21,7 @@ from ctypes import wintypes
 
 from PIL import Image, ImageWin
 
-from gemeinsam import DPI, DruckFehler, Druckerstatus, NichtBereit
+from gemeinsam import DPI, DruckFehler, Druckerstatus, NichtBereit, mm_zu_px
 
 log = logging.getLogger("agent.gdi")
 
@@ -95,6 +95,8 @@ class GdiDruckweg:
         self.bandbreite = int(band) if band.isdigit() else None
         self.quer = konfig.get("gdi", "ausrichtung", fallback="quer").strip().lower() != "hoch"
         self.papier_setzen = konfig.getboolean("gdi", "papierlaenge_setzen", fallback=True)
+        # Der Treiber legt Rand an; ohne Zugabe fehlt rechts ein Stück (Teststreifen 2.0.0)
+        self.zugabe_px = mm_zu_px(konfig.getfloat("gdi", "zugabe_mm", fallback=3.0))
 
     # ── Status ────────────────────────────────────────────────────────────
     def status(self) -> Druckerstatus:
@@ -197,7 +199,7 @@ class GdiDruckweg:
         struct.pack_into("<h", devmode, OFS_ORIENTATION, DMORIENT_LANDSCAPE if self.quer else DMORIENT_PORTRAIT)
         if self.papier_setzen:
             # Einheit 0,1 mm. Hochformat-Begriffe: Breite = Band, Länge = Etikett
-            laenge = round(breite_px * 254 / DPI)
+            laenge = round((breite_px + self.zugabe_px) * 254 / DPI)
             struct.pack_into("<h", devmode, OFS_PAPERSIZE, DMPAPER_USER)
             struct.pack_into("<h", devmode, OFS_PAPERLENGTH, laenge)
             struct.pack_into("<h", devmode, OFS_PAPERWIDTH, band * 10)

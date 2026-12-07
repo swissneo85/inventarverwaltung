@@ -51,7 +51,7 @@ class Tray:
             M(lambda _: self.agent.zustand_text, None, enabled=False),
             pystray.Menu.SEPARATOR,
             M("Teststreifen drucken", self._teststreifen, enabled=lambda _: self.agent.zustand in ("bereit", "druckt")),
-            M("Druckeinstellungen öffnen (Kettendruck, Halbschnitt)", lambda: self.druckeinstellungen_oeffnen()),
+            M("Druckeinstellungen öffnen", lambda: self.druckeinstellungen_oeffnen()),
             M("Log öffnen", lambda: os.startfile(self.logdatei)),
             M("Einstellungen öffnen", lambda: os.startfile(self.einstellungen)),
             M("Neu koppeln", self._neu_koppeln),

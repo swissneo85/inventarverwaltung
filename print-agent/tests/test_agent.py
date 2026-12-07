@@ -287,7 +287,7 @@ class GemeinsamTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             k = konfig_modul.laden(Path(tmp) / "fehlt.ini")
             self.assertEqual("http://192.168.10.7:8080", k.get("server", "url"))
-            self.assertEqual("gdi", k.get("drucker", "druckweg"))
+            self.assertEqual("raster", k.get("drucker", "druckweg"))
 
             # Die angelegte Vorlage ist komplett auskommentiert: ändert nichts
             ini = Path(tmp) / "druck-agent.ini"
@@ -296,8 +296,68 @@ class GemeinsamTest(unittest.TestCase):
 
             ini.write_text("[server]\nurl = http://anders:1\n", encoding="utf-8")
             self.assertEqual("http://anders:1", konfig_modul.laden(ini).get("server", "url"))
-            self.assertEqual("gdi", konfig_modul.laden(ini).get("drucker", "druckweg"))
+            self.assertEqual("raster", konfig_modul.laden(ini).get("drucker", "druckweg"))
 
+
+class RasterTest(unittest.TestCase):
+    """Brother-Rasterbefehle (druckweg_raster) ohne Drucker."""
+
+    def bild(self, breite=5, hoehe=112):
+        b = Image.new("1", (breite, hoehe), 1)
+        b.putpixel((1, 0), 0)  # Spalte 1, oberste Zeile
+        b.putpixel((2, hoehe - 1), 0)  # Spalte 2, unterste Zeile
+        return b
+
+    def test_rasterzeilen_mittig_eine_zeile_pro_pixelspalte(self):
+        from druckweg_raster import rasterzeilen
+
+        z = rasterzeilen(self.bild(), 18)
+        self.assertEqual(5, len(z))
+        self.assertTrue(all(len(zeile) == 16 for zeile in z))
+        self.assertEqual(bytes(16), z[0])
+        # 18 mm: bedruckbar ab Punkt 8 → oberste Bildzeile = Punkt 8, unterste = Punkt 119
+        self.assertEqual(0x80, z[1][1])
+        self.assertEqual(0x01, z[2][14])
+
+        # 12 mm: 70 Punkte ab Punkt 29
+        z12 = rasterzeilen(self.bild(hoehe=70), 12)
+        self.assertEqual(0x80 >> 5, z12[1][3])  # Punkt 29
+        with self.assertRaises(DruckFehler):
+            rasterzeilen(self.bild(hoehe=112), 12)
+
+    def test_kette_halbschnitt_letztes_etikett_auswerfen(self):
+        from druckweg_raster import befehle
+
+        d = befehle([self.bild(), self.bild(), self.bild()], 18, "kette", 14)
+        self.assertTrue(d.startswith(bytes(100) + b"\x1b@\x1bia\x01"))
+        self.assertEqual(3, d.count(b"\x1biz"))
+        self.assertEqual(3, d.count(b"\x1biK\x0c"))  # Halbschnitt + kein Kettendruck
+        self.assertEqual(3, d.count(b"\x1biM\x40"))  # Auto-Schnitt
+        self.assertEqual(3, d.count(b"\x1bid\x0e\x00"))  # 14 Punkte Rand
+        self.assertTrue(d.endswith(b"\x1a"))  # letztes Etikett: drucken mit Auswurf
+        self.assertEqual(2, d.count(b"Z\x0c"))  # davor: weiteres Etikett folgt
+        # Druckinformation: Breite 18 mm, 5 Rasterzeilen, erste Seite 0, danach 1
+        i = d.index(b"\x1biz")
+        self.assertEqual(bytes([0x84, 0, 18, 0, 5, 0, 0, 0, 0, 0]), d[i + 3:i + 13])
+        j = d.index(b"\x1biz", i + 1)
+        self.assertEqual(1, d[j + 11])
+        # Gefüllte Spalten als «G» mit 17 Bytes (PackBits-Kopf + 16), leere als «Z»
+        self.assertIn(b"G\x11\x00\x0f", d)
+
+    def test_einzeln_ohne_halbschnitt(self):
+        from druckweg_raster import befehle
+
+        d = befehle([self.bild(), self.bild()], 18, "einzeln")
+        self.assertEqual(2, d.count(b"\x1biK\x08"))
+        self.assertNotIn(b"\x1biK\x0c", d)
+
+    def test_falsches_band_wird_abgewiesen(self):
+        from druckweg_raster import befehle
+
+        with self.assertRaises(DruckFehler):
+            befehle([self.bild()], 15)
+        with self.assertRaises(DruckFehler):
+            befehle([], 18)
 
 if __name__ == "__main__":
     unittest.main()

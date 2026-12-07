@@ -60,7 +60,7 @@ jobs:
           python icon_erzeugen.py druck-agent.ico
           pyinstaller --onefile --noconsole --name druck-agent --icon druck-agent.ico `
             --hidden-import pystray._win32 --hidden-import win32timezone `
-            --hidden-import druckweg_gdi --hidden-import druckweg_bpac --hidden-import tray --hidden-import autostart --hidden-import drucker_suche `
+            --hidden-import druckweg_gdi --hidden-import druckweg_raster --hidden-import druckweg_bpac --hidden-import tray --hidden-import autostart --hidden-import drucker_suche `
             agent.py
           Get-Item dist\druck-agent.exe | Format-List Name, Length
 

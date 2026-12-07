@@ -13,6 +13,15 @@ use App\Models\User;
  */
 class Darstellung
 {
+    /** Zeitzone für Zeiten in den Antworten (gespeichert wird UTC). */
+    public const ZEITZONE = 'Europe/Zurich';
+
+    /** «07.12.2026 20:25» in Schweizer Zeit; null bleibt null. */
+    public static function zeit(?\DateTimeInterface $zeit, string $format = 'd.m.Y H:i'): ?string
+    {
+        return $zeit ? \Illuminate\Support\Carbon::instance($zeit)->timezone(self::ZEITZONE)->format($format) : null;
+    }
+
     /**
      * «I42 Bohrmaschine · Bosch PSB 18 · Werkzeug · B3 Werkzeugkiste → R5 Keller · 2 Fotos»
      * Erwartet geladene Beziehungen category/box.room/room/parentItem (wie SearchItems::RELATIONS)

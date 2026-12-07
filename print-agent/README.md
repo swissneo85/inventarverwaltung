@@ -15,10 +15,11 @@ Einstellungen → Bluetooth & Geräte → Drucker & Scanner. Python oder andere 
 2. **Starten:** Doppelklick auf `druck-agent.exe`.
    - Windows warnt beim ersten Mal («Der Computer wurde durch Windows geschützt»), weil die exe
      nicht signiert ist: **Weitere Informationen → Trotzdem ausführen**.
-   - Es erscheint ein Hinweis: Im Brother-Treiber müssen **Kettendruck** und **Halbschnitt** als
-     Standard gesetzt sein. Mit «Ja» öffnen sich die Druckeinstellungen des Druckers. Dort
-     Kettendruck ein, Halbschnitt ein, automatisch schneiden ein, OK.
-     **Diese Standards gelten auch für den P-touch Editor.**
+   - Es erscheint ein kurzer Hinweis zum Zulassen. **Im Brother-Treiber ist nichts einzustellen:**
+     Halbschnitt zwischen den Etiketten und Vollschnitt am Ende steuert der Agent selbst (er schickt
+     die Etiketten als Brother-Rasterbefehle direkt an den Drucker, am Treiber vorbei). Für den
+     P-touch Editor kannst du im Treiber einstellen, was du willst; empfohlen: Vollschnitt an,
+     Fortlaufender Druck an, Halbton «Binär».
    - Unten rechts in der Taskleiste erscheint das Etiketten-Symbol (orange: wartet auf Zulassung).
 3. **Zulassen:** Im Inventar (als Admin) **Druckliste** öffnen. Oben steht «Neuer Drucker –
    zulassen?» mit PC-Name, Drucker und IP-Adresse → **Zulassen**. Nach ein paar Sekunden wird das
@@ -60,7 +61,7 @@ Das ist alles. Der Agent startet ab jetzt bei jeder Anmeldung von selbst, ohne F
 | grau | startet |
 
 Menü (Rechtsklick): Status · **Teststreifen drucken** · **Druckeinstellungen öffnen**
-(Kettendruck/Halbschnitt) · **Log öffnen** · **Einstellungen öffnen** · **Neu koppeln** · **Beenden**.
+(nur für den Rückfall über den Treiber) · **Log öffnen** · **Einstellungen öffnen** · **Neu koppeln** · **Beenden**.
 
 ## Aktualisieren und entfernen
 
@@ -87,7 +88,22 @@ Optionen, auskommentiert. Nach einer Änderung: Tray → Beenden, exe wieder sta
   `rand_korrektur_erstes_mm = a − b`.
 - `[agent] sammeln_s = 5`: Aufträge, die kurz nacheinander kommen, auf einen Streifen.
 - `[agent] autostart = false`: kein Autostart.
-- `[drucker] druckweg = bpac`: über Brother b-PAC statt den Windows-Treiber (siehe unten).
+- `[drucker] druckweg`: `raster` (Standard, siehe unten), `gdi` (Windows-Treiber) oder `bpac`.
+- `[raster] drehen = true` / `spiegeln = true`: falls der Druck auf dem Kopf steht oder gespiegelt ist.
+- `[raster] rand_mm`: Vorschub vor und nach jedem Etikett (Standard 2 mm).
+
+## Druckwege
+
+- **raster (Standard):** Die exe schickt die Etiketten als Brother-Rasterbefehle (Raster Command
+  Reference PT-P710BT) als RAW-Auftrag über die Windows-Druckwarteschlange an den Drucker. Jede
+  Pixelspalte des Server-PNGs ist eine Rasterzeile, die Länge ist also exakt. Halbschnitt zwischen
+  den Etiketten, Vollschnitt und Auswurf nach dem letzten. Die Treiber-Einstellungen spielen keine
+  Rolle.
+- **gdi (Rückfall):** Nimmt die Warteschlange keine RAW-Daten an, druckt die exe automatisch über
+  den Windows-Treiber und schreibt das ins Log. Dann gelten die Treiber-Einstellungen: kein
+  Halbschnitt (der PT-P710BT-Treiber bietet ihn nicht an), und bei «Fortlaufender Druck» bleibt das
+  letzte Etikett im Drucker, bis das nächste kommt (oder Vorschub-Taste). Für diesen Weg
+  «Fortlaufender Druck» aus.
 
 ## Fehlerbehebung
 
@@ -105,8 +121,9 @@ Diagnose: `druck-agent.exe --diagnose` schreibt Drucker, Seitengrösse und Serve
 | «kein Brother-P-touch-Drucker gefunden» | Treiber installieren / Drucker einschalten; sonst `[drucker] name` setzen |
 | «Drucker: offline» | USB, Strom, Deckel. Aufträge warten und werden danach gedruckt |
 | «Band unbekannt» | Im Inventar unter Druckliste das eingelegte Band wählen |
-| Etiketten nicht abgeschnitten / kein Halbschnitt | Tray → Druckeinstellungen öffnen → Kettendruck, Halbschnitt |
-| Etikett verzerrt oder gedreht | `--diagnose`; ggf. `[gdi] ausrichtung = hoch` |
+| Kein Halbschnitt / letztes Etikett bleibt drin | Log: steht dort «Drucke ab jetzt über den Windows-Treiber», nimmt die Warteschlange keine RAW-Daten an. `--diagnose` an Claude |
+| Druck steht auf dem Kopf oder ist gespiegelt | `[raster] drehen = true` bzw. `spiegeln = true` |
+| Drucker blinkt rot nach dem Druck | Falsches Band eingelegt (der Drucker prüft die Bandbreite) → im Inventar das richtige Band wählen, Drucker aus/ein |
 | Virenscanner meldet die exe | Bekanntes Problem bei PyInstaller-exe; Datei stammt aus dem GitHub-Release dieses Repos |
 
 Ist der PC aus, bleiben Aufträge auf dem Server «wartend» und werden gedruckt, sobald der Agent
@@ -115,7 +132,7 @@ nach 3 Versuchen gilt er als fehlgeschlagen.
 
 ## Variante b-PAC (optional)
 
-Standard ist der Windows-Treiber (GDI). b-PAC kann das eingelegte Band selbst melden und Kettendruck
+Standard ist der Rastermodus. b-PAC kann das eingelegte Band selbst melden und Kettendruck
 und Halbschnitt pro Auftrag setzen, braucht aber zusätzliche Einrichtung:
 
 1. Brother **b-PAC Client Component 64-bit** installieren

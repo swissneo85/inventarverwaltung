@@ -36,7 +36,7 @@ import konfig as konfig_modul
 from gemeinsam import DruckFehler, Druckerstatus, NichtBereit, rand_korrigieren
 from kopplung import NichtGekoppelt, TokenSpeicher
 
-VERSION = "2.0.0"
+VERSION = "2.0.1"
 EXE_NAME = "druck-agent.exe"
 GEFROREN = getattr(sys, "frozen", False)  # als exe (PyInstaller)
 log = logging.getLogger("agent")
@@ -306,7 +306,7 @@ class Agent:
 # ── Druckweg ──────────────────────────────────────────────────────────────
 
 def weg_fabrik(konfig):
-    """Druckweg für den eingestellten oder gefundenen Drucker. Standard gdi, b-PAC nur auf Wunsch."""
+    """Druckweg für den eingestellten oder gefundenen Drucker. Standard raster (direkt), sonst gdi oder bpac."""
     def erzeugen():
         import drucker_suche
 
@@ -317,7 +317,11 @@ def weg_fabrik(konfig):
             raise KeinDrucker(f"Drucker «{name}» ist nicht installiert.")
         konfig.set("drucker", "name", name)
 
-        if konfig.get("drucker", "druckweg").strip().lower() == "bpac":
+        weg = konfig.get("drucker", "druckweg").strip().lower()
+        if weg == "raster":
+            from druckweg_raster import RasterDruckweg
+            return RasterDruckweg(konfig)
+        if weg == "bpac":
             try:
                 from druckweg_bpac import BpacDruckweg
                 return BpacDruckweg(konfig)
@@ -372,7 +376,7 @@ def installieren_und_starten(args) -> None:
 
 
 def erster_start_hinweis(drucker_finden) -> None:
-    """Einmal pro PC: zulassen und Treiber-Standards (Kettendruck, Halbschnitt)."""
+    """Einmal pro PC: Hinweis aufs Zulassen im Inventar."""
     merker = konfig_modul.DATEN / "hinweis-gezeigt"
     if merker.exists():
         return
@@ -384,15 +388,13 @@ def erster_start_hinweis(drucker_finden) -> None:
     text = (
         "Der Druck-Agent hat sich beim Inventar gemeldet.\n\n"
         "1. Im Inventar unter «Druckliste» den neuen Drucker zulassen (Admin).\n\n"
-        "2. Wichtig: Im Brother-Treiber müssen «Kettendruck» und «Halbschnitt» als Standard "
-        "eingestellt sein (Druckeinstellungen des Druckers). Diese Standards gelten auch für den "
-        "P-touch Editor.\n\n"
-        + (f"Gefundener Drucker: {drucker}\n\n" if drucker else
-           "Achtung: Kein Brother-P-touch-Drucker gefunden. Bitte Drucker anschliessen und Treiber installieren.\n\n")
-        + "Druckeinstellungen jetzt öffnen?"
+        "2. Dort das eingelegte Band wählen und über das Tray-Symbol einen Teststreifen drucken.\n\n"
+        "Halbschnitt und Abschneiden steuert der Agent selbst, die Einstellungen im Brother-Treiber "
+        "spielen dafür keine Rolle.\n\n"
+        + (f"Gefundener Drucker: {drucker}" if drucker else
+           "Achtung: Kein Brother-P-touch-Drucker gefunden. Bitte Drucker anschliessen und Treiber installieren.")
     )
-    if nachricht(text, "Druck-Agent – erster Start", frage=True):
-        druckeinstellungen_oeffnen(drucker)
+    nachricht(text, "Druck-Agent – erster Start")
 
 
 # ── Start ─────────────────────────────────────────────────────────────────
@@ -425,6 +427,7 @@ def selbsttest(pfad: str) -> None:
     import drucker_suche
     import druckweg_bpac  # noqa: F401
     import druckweg_gdi  # noqa: F401
+    import druckweg_raster  # noqa: F401
     import tray  # noqa: F401
 
     drucker = drucker_suche.alle()

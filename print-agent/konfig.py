@@ -28,7 +28,7 @@ STANDARD = {
     },
     "drucker": {
         "name": "",  # leer = erster Brother-PT-Drucker aus der Windows-Druckerliste
-        "druckweg": "gdi",  # gdi = Windows-Treiber, bpac = Brother b-PAC (braucht .lbx-Vorlagen)
+        "druckweg": "raster",  # raster = direkt (Halbschnitt), gdi = Windows-Treiber, bpac = b-PAC
         "bandbreite": "auto",  # auto = vom Drucker bzw. in der Web-App eingestellt; sonst 12, 18, 24
         "rand_korrektur_erstes_mm": "0",
         "rand_korrektur_mm": "0",
@@ -41,6 +41,12 @@ STANDARD = {
     "gdi": {
         "ausrichtung": "quer",
         "papierlaenge_setzen": "true",
+        "zugabe_mm": "3",
+    },
+    "raster": {
+        "rand_mm": "2",
+        "drehen": "false",
+        "spiegeln": "false",
     },
 }
 
@@ -66,8 +72,9 @@ VORLAGE = """\
 [drucker]
 ; Name wie unter «Drucker & Scanner» (Standard: erster Brother-PT-Drucker)
 ; name = Brother PT-P710BT
-; gdi = Windows-Treiber (Standard), bpac = Brother b-PAC SDK (braucht .lbx-Vorlagen, siehe README)
-; druckweg = gdi
+; raster = Rasterbefehle direkt an den Drucker (Standard: Halbschnitt, Vollschnitt am Ende)
+; gdi = Windows-Treiber (ohne Halbschnitt), bpac = Brother b-PAC SDK (braucht .lbx-Vorlagen)
+; druckweg = raster
 ; Eingelegtes Band fest einstellen (Standard: in der Web-App unter Druckliste wählen)
 ; bandbreite = 24
 ; Rand-Ausgleich in mm, damit «Nur QR» mittig sitzt (positiv = hinten Weiss anhängen,
@@ -85,6 +92,15 @@ VORLAGE = """\
 ; quer = Etikettenlänge ist die Seitenbreite (P-touch-Treiber), hoch = gedreht
 ; ausrichtung = quer
 ; papierlaenge_setzen = true
+; So viel länger als das Etikett die Seite anlegen, damit rechts nichts abgeschnitten wird
+; zugabe_mm = 3
+
+[raster]
+; Vorschub vor und nach jedem Etikett in mm (mindestens 2)
+; rand_mm = 2
+; Druck um 180° drehen bzw. spiegeln, falls der Drucker es falsch herum druckt
+; drehen = false
+; spiegeln = false
 """
 
 

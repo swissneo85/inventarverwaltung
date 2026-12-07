@@ -4,6 +4,7 @@ namespace App\Mcp\Tools;
 
 use App\Actions\ActionException;
 use App\Actions\Druck\AgentAuftraege;
+use App\Mcp\Support\Darstellung;
 use App\Models\PrintAgent;
 use App\Models\PrintJob;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -79,7 +80,7 @@ class Druckstatus extends InventarTool
     private function agentZeile(array $agent): string
     {
         if (! $agent['online']) {
-            return 'Drucker offline'.($agent['zuletzt_gesehen'] ? " (zuletzt gesehen {$agent['zuletzt_gesehen']})" : ' (Druck-Agent hat sich noch nie gemeldet)')
+            return 'Drucker offline'.($agent['zuletzt_gesehen'] ? ' (zuletzt gesehen '.Darstellung::zeit(\Illuminate\Support\Carbon::parse($agent['zuletzt_gesehen'])).')' : ' (Druck-Agent hat sich noch nie gemeldet)')
                 .'. Aufträge warten, bis der PC läuft.';
         }
 
@@ -93,7 +94,7 @@ class Druckstatus extends InventarTool
 
         return "- #{$a->id} ".(self::STATUS[$a->status] ?? $a->status)
             ." · {$anzahl} Etiketten · {$a->bandbreite} mm · {$a->vorlage} · ".($a->quelle === 'mcp' ? 'Claude' : 'Web')
-            .($a->user ? " · {$a->user->name}" : '').' · '.$a->created_at?->format('d.m.Y H:i')
+            .($a->user ? " · {$a->user->name}" : '').' · '.Darstellung::zeit($a->created_at)
             .($a->fehler ? " · Fehler: {$a->fehler}" : '');
     }
 
