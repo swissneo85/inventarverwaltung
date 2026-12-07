@@ -14,6 +14,8 @@ use App\Http\Controllers\Api\McpLogController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DruckController;
+use App\Http\Controllers\Api\PrintAgentController;
+use App\Http\Middleware\PrintAgentAuth;
 use App\Http\Controllers\Api\ImageController;
 use App\Http\Controllers\Api\ItemDocumentController;
 use App\Http\Controllers\Api\UserCategoryPermissionController;
@@ -34,6 +36,13 @@ use App\Http\Controllers\Admin\BackupController;
 // Öffentliche Routes (kein Auth)
 Route::post('/login', [AuthController::class, 'login']);
 Route::get('/version', fn() => response()->json(['version' => env('APP_VERSION', 'dev')]));
+
+// Druck-Agent auf Peters PC (print-agent/): Token aus PRINT_AGENT_TOKEN, nur aus dem LAN
+Route::prefix('print-agent')->middleware(PrintAgentAuth::class)->group(function () {
+    Route::post('/heartbeat', [PrintAgentController::class, 'heartbeat']);
+    Route::post('/jobs/claim', [PrintAgentController::class, 'claim']);
+    Route::post('/jobs/{id}/result', [PrintAgentController::class, 'result'])->whereNumber('id');
+});
 
 // Geschützte Routes
 Route::middleware('auth:sanctum')->group(function () {

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Actions\Druck\AgentAuftraege;
 use App\Actions\Druck\DruckauftragErstellen;
 use App\Actions\Druck\EtikettenRendern;
 use App\Actions\Druck\EtikettZiele;
@@ -24,8 +25,9 @@ class DruckController extends BaseApiController
     public function __construct(private EtikettZiele $ziele) {}
 
     /** Agent online?, eingelegtes Band, letzte Aufträge, Auswahl für die Oberfläche. */
-    public function status()
+    public function status(AgentAuftraege $auftraege)
     {
+        $auftraege->abgelaufeneZuruecksetzen();
         $agent = PrintAgent::statusDaten();
 
         return $this->success([
@@ -33,6 +35,10 @@ class DruckController extends BaseApiController
             'auftraege' => PrintJob::with('user:id,name')->withCount('items')
                 ->latest('id')->limit(10)->get()->map->kurz(),
             'offen' => PrintJob::whereIn('status', [PrintJob::PENDING, PrintJob::PRINTING])->count(),
+            // Wartende Aufträge je Band, z. B. {"12": 2}: Der Agent holt nur passende ab
+            'offen_nach_band' => PrintJob::where('status', PrintJob::PENDING)
+                ->selectRaw('bandbreite, count(*) as anzahl')->groupBy('bandbreite')
+                ->pluck('anzahl', 'bandbreite'),
             'vorlagen' => collect(Vorlagen::NAMEN)->map(fn ($name, $id) => ['id' => $id, 'name' => $name])->values(),
             'bandbreiten' => Vorlagen::bandbreiten(),
             'standard_bandbreite' => $agent['bandbreite'] ?? config('etiketten.standard_bandbreite'),

@@ -29,3 +29,10 @@ services:
       - QUEUE_CONNECTION=sync
       - LOG_CHANNEL=errorlog
       - LOG_LEVEL=warning
+      # Etikettendruck: Token für den Druck-Agent auf dem PC (print-agent/), echter Wert nur auf der VM.
+      # Leer = Agent-API aus. Zugriff nur aus diesen Netzen (Komma-getrennt).
+      - PRINT_AGENT_TOKEN=<HIER_TOKEN_EINTRAGEN>
+      - PRINT_AGENT_ALLOWED_IPS=192.168.10.0/24,127.0.0.1
+      # Nach dem Testdruck justierbar (Standardwerte in backend/config/etiketten.php):
+      # - ETIKETT_HOEHE_12=70
+      # - ETIKETT_RUHEZONE_12=1

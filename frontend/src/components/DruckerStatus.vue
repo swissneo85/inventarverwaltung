@@ -11,6 +11,10 @@
   </div>
   <div v-if="bandPasstNicht" class="band-warnung">
     Gewählt sind {{ bandbreite }} mm, eingelegt ist {{ agent.bandbreite }}-mm-Band.
+    Der Auftrag wartet, bis das passende Band eingelegt ist.
+  </div>
+  <div v-for="w in wartenAufBand" :key="w.band" class="band-warnung">
+    {{ w.anzahl }} {{ w.anzahl === 1 ? 'Auftrag wartet' : 'Aufträge warten' }} auf {{ w.band }}-mm-Band.
   </div>
 </template>
 
@@ -28,6 +32,15 @@ const agent = computed(() => status.value?.agent)
 const bandPasstNicht = computed(() =>
   props.bandbreite && agent.value?.bandbreite && agent.value.bandbreite !== props.bandbreite
 )
+
+// Aufträge für ein anderes als das eingelegte Band holt der Agent nicht ab
+const wartenAufBand = computed(() => {
+  const eingelegt = agent.value?.bandbreite
+  if (!eingelegt) return []
+  return Object.entries(status.value?.offen_nach_band || {})
+    .filter(([band]) => Number(band) !== eingelegt)
+    .map(([band, anzahl]) => ({ band: Number(band), anzahl }))
+})
 
 onMounted(ladeStatus)
 </script>

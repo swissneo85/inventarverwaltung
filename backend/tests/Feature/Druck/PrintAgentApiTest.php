@@ -1,0 +1,217 @@
+<?php
+
+namespace Tests\Feature\Druck;
+
+use App\Actions\Druck\AgentAuftraege;
+use App\Actions\Druck\DruckauftragErstellen;
+use App\Actions\Druck\EtikettZiele;
+use App\Models\Box;
+use App\Models\Item;
+use App\Models\PrintAgent;
+use App\Models\PrintJob;
+use App\Models\Room;
+use App\Models\User;
+use Tests\TestCase;
+
+class PrintAgentApiTest extends TestCase
+{
+    private const TOKEN = 'test-token-123';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['etiketten.agent_token' => self::TOKEN]);
+    }
+
+    /** POST an die Agent-API mit Token und Agent-Namen. */
+    private function agent(string $pfad, array $daten = [], ?string $token = self::TOKEN)
+    {
+        return $this->withToken((string) $token)->postJson("/api/print-agent/{$pfad}", $daten + ['name' => 'PC-Test']);
+    }
+
+    /** Auftrag mit den Zielen anlegen, wie es die Web-App tut. */
+    private function auftrag(array $ziele, int $band = 24, string $vorlage = 'qr_kennung'): PrintJob
+    {
+        $user = User::factory()->create(['role' => 'editor']);
+        $eintraege = array_map(fn ($z) => ['art' => $z[0], 'id' => $z[1]->id], $ziele);
+
+        return app(DruckauftragErstellen::class)->handle(
+            $user, 'web', $vorlage, $band, app(EtikettZiele::class)->ausEintraegen($user, $eintraege),
+        )['auftrag'];
+    }
+
+    public function test_ohne_oder_mit_falschem_token_abgelehnt(): void
+    {
+        $this->agent('heartbeat', token: '')->assertUnauthorized();
+        $this->agent('heartbeat', token: 'falsch')->assertUnauthorized();
+        $this->assertSame(0, PrintAgent::count());
+    }
+
+    public function test_ohne_konfiguriertes_token_ist_die_api_aus(): void
+    {
+        config(['etiketten.agent_token' => null]);
+
+        $this->agent('heartbeat', token: '')->assertStatus(503);
+    }
+
+    public function test_nur_aus_dem_lan(): void
+    {
+        $this->withServerVariables(['REMOTE_ADDR' => '8.8.8.8']);
+        $this->agent('heartbeat')->assertForbidden();
+
+        $this->withServerVariables(['REMOTE_ADDR' => '192.168.10.50']);
+        $this->agent('heartbeat')->assertOk();
+    }
+
+    public function test_heartbeat_speichert_band_und_status(): void
+    {
+        $this->agent('heartbeat', ['bandbreite' => 12, 'druckerstatus' => 'bereit', 'version' => '1.0.0'])
+            ->assertOk()->assertJsonPath('data.offen', 0);
+
+        $agent = PrintAgent::sole();
+        $this->assertSame(12, $agent->bandbreite);
+        $this->assertSame('bereit', $agent->druckerstatus);
+        $this->assertTrue($agent->istOnline());
+    }
+
+    public function test_claim_holt_aeltesten_auftrag_mit_pngs(): void
+    {
+        $erster = $this->auftrag([['item', Item::factory()->create()], ['box', Box::factory()->create()]]);
+        $zweiter = $this->auftrag([['room', Room::factory()->create()]]);
+
+        $res = $this->agent('jobs/claim')->assertOk();
+        $res->assertJsonPath('data.auftrag.id', $erster->id)
+            ->assertJsonPath('data.auftrag.schnitt', 'kette')
+            ->assertJsonPath('data.auftrag.versuch', 1)
+            ->assertJsonCount(2, 'data.auftrag.etiketten');
+        $this->assertStringStartsWith("\x89PNG", base64_decode($res->json('data.auftrag.etiketten.0.png_base64')));
+
+        $this->assertSame('printing', $erster->fresh()->status);
+        $this->assertSame('pending', $zweiter->fresh()->status);
+
+        $this->agent('jobs/claim')->assertJsonPath('data.auftrag.id', $zweiter->id);
+        $this->agent('jobs/claim')->assertNoContent();
+    }
+
+    public function test_claim_ist_atomar(): void
+    {
+        $auftrag = $this->auftrag([['item', Item::factory()->create()]]);
+        $agent = PrintAgent::create(['name' => 'A', 'last_seen_at' => now()]);
+
+        // Simuliert einen zweiten Agent, der den Auftrag zwischen Lesen und UPDATE geholt hat
+        PrintJob::where('id', $auftrag->id)->update(['status' => 'printing']);
+        $this->assertNull(app(AgentAuftraege::class)->abholen($agent, null));
+
+        // Zwei Abholungen hintereinander bekommen nie denselben Auftrag
+        PrintJob::where('id', $auftrag->id)->update(['status' => 'pending']);
+        $zweiter = $this->auftrag([['item', Item::factory()->create()]]);
+        $a = app(AgentAuftraege::class)->abholen($agent, null);
+        $b = app(AgentAuftraege::class)->abholen($agent, null);
+        $this->assertNotSame($a->id, $b->id);
+        $this->assertEqualsCanonicalizing([$auftrag->id, $zweiter->id], [$a->id, $b->id]);
+    }
+
+    public function test_claim_nur_fuer_eingelegtes_band(): void
+    {
+        $zwoelf = $this->auftrag([['item', Item::factory()->create()]], 12);
+        $vierundzwanzig = $this->auftrag([['item', Item::factory()->create()]], 24);
+
+        $this->agent('jobs/claim', ['bandbreite' => 24])->assertJsonPath('data.auftrag.id', $vierundzwanzig->id);
+        $this->agent('jobs/claim', ['bandbreite' => 24])->assertNoContent();
+        $this->assertSame('pending', $zwoelf->fresh()->status);
+    }
+
+    public function test_haengender_auftrag_geht_zurueck_auf_pending(): void
+    {
+        $auftrag = $this->auftrag([['item', Item::factory()->create()]]);
+        $this->agent('jobs/claim')->assertOk();
+
+        $this->travel(config('etiketten.claim_timeout_s') + 10)->seconds();
+
+        $this->agent('jobs/claim')->assertOk()
+            ->assertJsonPath('data.auftrag.id', $auftrag->id)
+            ->assertJsonPath('data.auftrag.versuch', 2);
+    }
+
+    public function test_nach_max_versuchen_failed(): void
+    {
+        $auftrag = $this->auftrag([['item', Item::factory()->create()]]);
+
+        for ($i = 0; $i < config('etiketten.max_versuche'); $i++) {
+            $this->agent('jobs/claim')->assertOk();
+            $this->travel(config('etiketten.claim_timeout_s') + 10)->seconds();
+        }
+
+        $this->agent('jobs/claim')->assertNoContent();
+        $auftrag->refresh();
+        $this->assertSame('failed', $auftrag->status);
+        $this->assertStringContainsString('nicht zurückgemeldet', $auftrag->fehler);
+    }
+
+    public function test_done_setzt_etikett_gedruckt_am(): void
+    {
+        $item = Item::factory()->create();
+        $box = Box::factory()->create();
+        $andere = Item::factory()->create();
+        $auftrag = $this->auftrag([['item', $item], ['box', $box]]);
+        $this->agent('jobs/claim')->assertOk();
+
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'done'])->assertOk()->assertJsonPath('data.status', 'done');
+
+        $this->assertNotNull($item->fresh()->etikett_gedruckt_am);
+        $this->assertNotNull($box->fresh()->etikett_gedruckt_am);
+        $this->assertNull($andere->fresh()->etikett_gedruckt_am);
+        $this->assertNotNull($auftrag->fresh()->finished_at);
+
+        // Doppelte Meldung schadet nicht
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'done'])->assertOk();
+    }
+
+    public function test_failed_speichert_meldung_und_web_zeigt_sie(): void
+    {
+        $item = Item::factory()->create();
+        $auftrag = $this->auftrag([['item', $item]]);
+        $this->agent('jobs/claim')->assertOk();
+
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'failed', 'meldung' => 'Kein Band eingelegt'])->assertOk();
+
+        $this->assertNull($item->fresh()->etikett_gedruckt_am);
+        $this->actingAsRole('viewer');
+        $this->getJson('/api/print/status')->assertJsonPath('data.auftraege.0.fehler', 'Kein Band eingelegt')
+            ->assertJsonPath('data.auftraege.0.status', 'failed');
+    }
+
+    public function test_zurueck_stellt_auftrag_wieder_in_die_warteschlange(): void
+    {
+        $auftrag = $this->auftrag([['item', Item::factory()->create()]]);
+        $this->agent('jobs/claim')->assertOk();
+
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'zurueck', 'meldung' => 'Drucker offline'])->assertOk();
+
+        $auftrag->refresh();
+        $this->assertSame('pending', $auftrag->status);
+        $this->assertSame(0, $auftrag->versuche);
+    }
+
+    public function test_ergebnis_fuer_auftrag_der_nicht_in_arbeit_ist(): void
+    {
+        $auftrag = $this->auftrag([['item', Item::factory()->create()]]);
+
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'done'])->assertStatus(409);
+        $this->agent('jobs/999/result', ['status' => 'done'])->assertNotFound();
+    }
+
+    public function test_pc_aus_auftraege_bleiben_pending_und_werden_spaeter_gedruckt(): void
+    {
+        $auftrag = $this->auftrag([['item', Item::factory()->create()]]);
+
+        // Kein Agent meldet sich: Auftrag bleibt liegen, Web zeigt offline
+        $this->travel(2)->hours();
+        $this->actingAsRole('viewer');
+        $this->getJson('/api/print/status')->assertJsonPath('data.agent.online', false)->assertJsonPath('data.offen', 1);
+        $this->assertSame('pending', $auftrag->fresh()->status);
+
+        // PC startet: Agent holt ihn ab
+        $this->agent('jobs/claim')->assertJsonPath('data.auftrag.id', $auftrag->id);
+    }
+}
