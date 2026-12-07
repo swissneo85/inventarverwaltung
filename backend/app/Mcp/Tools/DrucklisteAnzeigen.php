@@ -3,6 +3,7 @@
 namespace App\Mcp\Tools;
 
 use App\Actions\Druck\EtikettZiele;
+use App\Mcp\Support\Darstellung;
 use App\Models\PrintListItem;
 use App\Models\User;
 use App\Support\Etiketten\Etikettinhalt;
@@ -47,7 +48,7 @@ class DrucklisteAnzeigen extends InventarTool
                 'kennung' => Etikettinhalt::aus($ziel)->kennung,
                 'name' => $ziel->name,
                 'text' => $e->override_text,
-                'etikett_gedruckt_am' => $ziel->etikett_gedruckt_am?->toDateString(),
+                'etikett_gedruckt_am' => Darstellung::zeit($ziel->etikett_gedruckt_am, 'Y-m-d'),
             ];
         }
 

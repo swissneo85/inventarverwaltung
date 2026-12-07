@@ -50,7 +50,7 @@ class InboxAnzeigen extends InventarTool
                 $fotos = $i->images_count === 1 ? '1 Foto' : "{$i->images_count} Fotos";
                 $markeModell = Darstellung::markeModell($i);
                 $zeilen[] = "- {$i->display_id} {$i->name}".($markeModell ? " · {$markeModell}" : '')
-                    ." · angelegt {$i->created_at?->format('d.m.Y H:i')} · {$fotos}";
+                    .' · angelegt '.Darstellung::zeit($i->created_at)." · {$fotos}";
             }
         }
 
