@@ -21,6 +21,7 @@ class Room extends Model
     protected $casts = [
         'active' => 'boolean',
         'sort_order' => 'integer',
+        'etikett_gedruckt_am' => 'datetime',
     ];
 
     protected $appends = ['display_id', 'image_url'];

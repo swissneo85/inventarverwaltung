@@ -60,3 +60,27 @@ jobs:
       - name: Ergebnis und Fehler als Annotationen melden
         if: always()
         run: php ../.github/scripts/junit-annotations.php junit.xml
+
+  # Druck-Agent (print-agent/): Syntax aller Module und die Logik ohne Drucker.
+  # Die Druckwege selbst brauchen Windows und den Drucker und werden am PC getestet.
+  print-agent:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: print-agent
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Python 3.12 einrichten
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Abhängigkeiten (ohne pywin32, das gibt es nur unter Windows)
+        run: pip install requests Pillow
+
+      - name: Syntax prüfen
+        run: python -m py_compile *.py tests/*.py
+
+      - name: Tests
+        run: python -m unittest discover -s tests -v

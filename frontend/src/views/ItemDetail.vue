@@ -4,6 +4,7 @@
       <div class="header-row">
         <button class="btn btn-secondary btn-back" @click="$router.push({ name: 'Items' })">← Zurück</button>
         <div class="header-actions" v-if="item && canEdit">
+          <EtikettAktionen art="item" :id="item.id" />
           <button class="btn btn-primary" @click="$router.push({ name: 'ItemEdit', params: { id: item.id } })">
             Bearbeiten
           </button>
@@ -129,6 +130,7 @@ import api from '@/services/api'
 import { useToast } from 'vue-toastification'
 import ImageGallery from '@/components/ImageGallery.vue'
 import DocumentGallery from '@/components/DocumentGallery.vue'
+import EtikettAktionen from '@/components/EtikettAktionen.vue'
 import { useAuthStore } from '@/stores/auth'
 import { formatDate } from '@/utils/dateFormat'
 
@@ -268,7 +270,7 @@ onMounted(loadItem)
 }
 
 .btn-back { flex-shrink: 0; }
-.header-actions { flex-shrink: 0; }
+.header-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
 
 .detail-card { padding: 1.5rem; margin-bottom: 1rem; }
 .detail-card h2 { font-size: 1rem; font-weight: 600; margin: 0 0 1rem; color: #111827; }

@@ -19,6 +19,11 @@ class RoomController extends BaseApiController
         if ($request->has('active')) {
             $query->where('active', $request->boolean('active'));
         }
+
+        // Ohne Etikett (noch nie gedruckt)
+        if ($request->boolean('no_label')) {
+            $query->whereNull('etikett_gedruckt_am');
+        }
         
         $rooms = $query->ordered()->get();
         

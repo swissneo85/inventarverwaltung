@@ -62,6 +62,7 @@ class Item extends Model
         'purchased_at' => 'date',
         'warranty_until' => 'date',
         'status_datum' => 'date',
+        'etikett_gedruckt_am' => 'datetime',
         'room_id' => 'integer',
         'box_id' => 'integer',
         'parent_item_id' => 'integer',

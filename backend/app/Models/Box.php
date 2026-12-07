@@ -28,6 +28,7 @@ class Box extends Model
         'is_in_inbox' => 'boolean',
         'sort_order' => 'integer',
         'room_id' => 'integer',
+        'etikett_gedruckt_am' => 'datetime',
     ];
 
     protected $appends = ['display_id', 'qr_code_url', 'image_url'];

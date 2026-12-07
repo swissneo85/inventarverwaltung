@@ -136,3 +136,39 @@ input, textarea, select {
 .items-center { align-items: center; }
 .gap-2 { gap: 0.5rem; }
 .gap-4 { gap: 1rem; }
+/* ── Mehrfachauswahl in Listen (useAuswahl / AuswahlLeiste) ───────── */
+.header-buttons {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.auswahl-modus [data-auswahl-id] {
+  cursor: pointer;
+  user-select: none;
+}
+
+.auswahl-modus [data-auswahl-id].ausgewaehlt {
+  outline: 3px solid #3b82f6;
+  outline-offset: -3px;
+  background-color: var(--bg-accent) !important;
+}
+
+/* Umschalt-Filter wie die Quick-Chips der Gegenstandsliste (Boxen, Räume: «Ohne Etikett») */
+.filter-toggle {
+  padding: 0.4rem 0.85rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 99px;
+  background: white;
+  color: #374151;
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
+  min-height: 36px;
+}
+
+.filter-toggle.active {
+  background: var(--bg-accent);
+  border-color: var(--border-accent);
+  color: var(--text-accent);
+}

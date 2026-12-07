@@ -71,3 +71,29 @@ ssh inventar "docker exec inventarverwaltung sqlite3 /app/data/database.sqlite '
 
 1. Code: `git revert` des fehlerhaften Commits auf `main`, pushen, `./deploy.sh`.
 2. Daten: Backup aus `data/backups/` zurückspielen oder Snapshot zurücksetzen. Beides nur nach Rücksprache mit Peter.
+
+## Etikettendruck
+
+Drucker: Brother PT-P710BT (P-touch Cube Plus) per USB an Peters Windows-PC, normaler Brother-Treiber (kein libusb/Zadig, sonst geht P-touch Editor kaputt). Die VM erreicht den Drucker nicht.
+
+**Architektur:** Warteschlange auf dem Server, Druck-Agent auf dem PC holt Aufträge per Polling ab (keine eingehenden Verbindungen zum PC).
+
+- **Rendering nur auf dem Server:** `App\Support\Etiketten\EtikettRenderer` erzeugt monochrome PNGs (1 Bit, 180 dpi) mit Imagick und `bacon/bacon-qr-code`. Schrift DejaVu Sans aus `backend/resources/fonts`. Der Agent druckt die PNGs nur 1:1, so ist die Vorschau gleich dem Druck.
+- **QR-Inhalt ist immer nur die Kennung** (`I145`, `B12`, `R4`), nie eine URL. Fehlerkorrektur M, kleinste Version, Module als ganze Pixel.
+- **Vorlagen** (`App\Support\Etiketten\Vorlagen`): `nur_qr`, `qr_kennung`, `qr_angaben`. Auf 12 mm fällt `qr_angaben` auf `qr_kennung` zurück. Die Länge richtet sich nach dem Inhalt, zu langer Text wird mit «…» gekürzt (nie kleiner als `min_schrift_px`).
+- **Konfiguration** `backend/config/etiketten.php`: Druckhöhe und Ruhezone pro Band (12/18/24 mm). Nach einem Testdruck ohne neuen Build justierbar über Umgebungsvariablen in der `docker-compose.yml` auf der VM (`ETIKETT_HOEHE_12`, `ETIKETT_RUHEZONE_12` usw.).
+- **Daten:** `print_list_items` (Druckliste pro Benutzer), `print_jobs` (pending → printing → done/failed, Quelle web/mcp), `print_job_items` (Reihenfolge, Kennung, PNG als base64), `print_agents` (Heartbeat, Band, Status). `etikett_gedruckt_am` bei `items`, `boxes`, `rooms` wird gesetzt, wenn ein Auftrag erledigt ist; Filter `no_label` («Ohne Etikett») in den Listen.
+- Die PNGs werden beim Anlegen des Auftrags gerendert (gedruckt wird, was die Vorschau zeigte). Erledigte und fehlgeschlagene Aufträge löscht `druckauftraege:prune` nach 30 Tagen.
+- **Web-API** (`DruckController`): `GET /api/print/status` für alle; Druckliste (`/api/print/list`), Vorschau (`/api/print/preview`), Auftrag (`/api/print/jobs`) und Teststreifen (`/api/print/test`) ab Editor.
+- **Teststreifen:** dieselbe Kennung mit Ruhezone 0, 1 und 2 Modulen («RZ 0» bis «RZ 2») und danach «Nur QR» für die Zentrierung. In der Web-App unter Druckliste → «Teststreifen zum Einstellen».
+
+### Agent-API und Druck-Agent
+
+- **API** (`PrintAgentController`, Middleware `PrintAgentAuth`): `POST /api/print-agent/heartbeat`, `/jobs/claim`, `/jobs/{id}/result`. Nur direkte LAN-Anfragen an `http://192.168.10.7:8080`: abgewiesen werden Proxy-Header (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Via`), Anfragen vom NPM (`PRINT_AGENT_PROXY_IPS`, Standard `192.168.10.5`) und öffentliche Hostnamen (APP_URL, MCP_URL). Dann IP-Allowlist `PRINT_AGENT_ALLOWED_IPS` (Standard `192.168.10.0/24,127.0.0.1`, geprüft gegen REMOTE_ADDR) und Token `PRINT_AGENT_TOKEN` als Bearer. Hintergrund: Der MCP-Host ist über den NPM öffentlich erreichbar (Allowlist mit den von allen Claude-Nutzern geteilten Anthropic-IPs). Ohne Token in der Umgebung antwortet die API mit 503. Beides steht in der `docker-compose.yml` auf der VM (echtes Token **nie committen**).
+- **Claim** (`App\Actions\Druck\AgentAuftraege`): atomares `UPDATE … WHERE status='pending'`, nur Aufträge für das gemeldete Band. Aufträge länger als 5 Minuten auf `printing` gehen zurück auf `pending`, nach 3 Versuchen `failed`. Ergebnis `done` setzt `etikett_gedruckt_am`, `failed` speichert die Meldung, `zurueck` stellt den Auftrag ohne Fehlversuch zurück.
+- **Agent** `print-agent/` (Python 3.12 64-bit, läuft auf Peters PC aus dem Repo-Ordner, Installation und erster Test im `print-agent/README.md`):
+  - `agent.py` Schleife Heartbeat → Claim → Drucken → Ergebnis; `--vordergrund`, `--diagnose`, `--einmal`. Log `print-agent/agent.log`.
+  - Druckweg A `druckweg_bpac.py` (b-PAC COM, `.lbx` pro Band mit Bildobjekt `bild`, Kettendruck/Halbschnitt über StartPrint-Optionen), Druckweg B `druckweg_gdi.py` (Windows-Treiber, Seitenlänge per DEVMODE/ResetDC, Kettendruck/Halbschnitt als Treiber-Standard).
+  - `config.ini` (nicht im Git, Vorlage `config.example.ini`): Server-URL `http://192.168.10.7:8080`, Token, Druckername, Druckweg, Bandbreite (auto/fest), Rand-Korrektur in mm.
+  - Start über die Aufgabenplanung bei der Anmeldung (`aufgabe-einrichten.ps1`).
+  - Tests ohne Drucker: `print-agent/tests` (laufen in GitHub Actions, Job `print-agent`).

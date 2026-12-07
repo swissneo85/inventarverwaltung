@@ -28,6 +28,11 @@ class BoxController extends BaseApiController
             $query->where('is_in_inbox', $request->boolean('in_inbox'));
         }
 
+        // Ohne Etikett (noch nie gedruckt)
+        if ($request->boolean('no_label')) {
+            $query->whereNull('etikett_gedruckt_am');
+        }
+
         if ($request->has('search')) {
             $search = '%' . $request->search . '%';
             $query->where(function ($q) use ($search) {

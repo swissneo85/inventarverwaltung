@@ -1,0 +1,5 @@
+config.ini
+*.log
+*.log.*
+__pycache__/
+.venv/
