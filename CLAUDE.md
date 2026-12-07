@@ -86,3 +86,14 @@ Drucker: Brother PT-P710BT (P-touch Cube Plus) per USB an Peters Windows-PC, nor
 - Die PNGs werden beim Anlegen des Auftrags gerendert (gedruckt wird, was die Vorschau zeigte). Erledigte und fehlgeschlagene Aufträge löscht `druckauftraege:prune` nach 30 Tagen.
 - **Web-API** (`DruckController`): `GET /api/print/status` für alle; Druckliste (`/api/print/list`), Vorschau (`/api/print/preview`), Auftrag (`/api/print/jobs`) und Teststreifen (`/api/print/test`) ab Editor.
 - **Teststreifen:** dieselbe Kennung mit Ruhezone 0, 1 und 2 Modulen («RZ 0» bis «RZ 2») und danach «Nur QR» für die Zentrierung. In der Web-App unter Druckliste → «Teststreifen zum Einstellen».
+
+### Agent-API und Druck-Agent
+
+- **API** (`PrintAgentController`, Middleware `PrintAgentAuth`): `POST /api/print-agent/heartbeat`, `/jobs/claim`, `/jobs/{id}/result`. Token `PRINT_AGENT_TOKEN` als Bearer, nur aus `PRINT_AGENT_ALLOWED_IPS` (Standard `192.168.10.0/24,127.0.0.1`). Ohne Token in der Umgebung antwortet die API mit 503. Beides steht in der `docker-compose.yml` auf der VM (echtes Token **nie committen**).
+- **Claim** (`App\Actions\Druck\AgentAuftraege`): atomares `UPDATE … WHERE status='pending'`, nur Aufträge für das gemeldete Band. Aufträge länger als 5 Minuten auf `printing` gehen zurück auf `pending`, nach 3 Versuchen `failed`. Ergebnis `done` setzt `etikett_gedruckt_am`, `failed` speichert die Meldung, `zurueck` stellt den Auftrag ohne Fehlversuch zurück.
+- **Agent** `print-agent/` (Python 3.12 64-bit, läuft auf Peters PC aus dem Repo-Ordner, Installation und erster Test im `print-agent/README.md`):
+  - `agent.py` Schleife Heartbeat → Claim → Drucken → Ergebnis; `--vordergrund`, `--diagnose`, `--einmal`. Log `print-agent/agent.log`.
+  - Druckweg A `druckweg_bpac.py` (b-PAC COM, `.lbx` pro Band mit Bildobjekt `bild`, Kettendruck/Halbschnitt über StartPrint-Optionen), Druckweg B `druckweg_gdi.py` (Windows-Treiber, Seitenlänge per DEVMODE/ResetDC, Kettendruck/Halbschnitt als Treiber-Standard).
+  - `config.ini` (nicht im Git, Vorlage `config.example.ini`): Server-URL `http://192.168.10.7:8080`, Token, Druckername, Druckweg, Bandbreite (auto/fest), Rand-Korrektur in mm.
+  - Start über die Aufgabenplanung bei der Anmeldung (`aufgabe-einrichten.ps1`).
+  - Tests ohne Drucker: `print-agent/tests` (laufen in GitHub Actions, Job `print-agent`).
