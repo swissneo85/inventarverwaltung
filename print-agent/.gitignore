@@ -1,5 +1,9 @@
 config.ini
 *.log
-*.log.*
 __pycache__/
 .venv/
+build/
+dist/
+*.spec
+druck-agent.ico
+*.log.*

@@ -23,7 +23,7 @@ class EtikettenWerkzeugeTest extends McpTestCase
 {
     private function pcOnline(int $band = 24): PrintAgent
     {
-        return PrintAgent::create(['name' => 'PC', 'last_seen_at' => now(), 'bandbreite' => $band, 'druckerstatus' => "bereit, {$band}mm"]);
+        return PrintAgent::create(['name' => 'PC', 'zugelassen_am' => now(), 'last_seen_at' => now(), 'bandbreite' => $band, 'druckerstatus' => "bereit, {$band}mm"]);
     }
 
     // ─── etiketten-drucken ──────────────────────────────────────────────

@@ -1,113 +1,87 @@
 """
-Druck-Agent der Inventarverwaltung (Windows, Python 3.12 64-bit).
+Druck-Agent der Inventarverwaltung (druck-agent.exe, Windows 64-bit).
 
-Holt Etikettenaufträge vom Inventar-Server ab und druckt sie auf dem Brother PT-P710BT.
-Ablauf in einer Schleife: Heartbeat → Auftrag holen → drucken → Ergebnis melden.
-Es gibt keine eingehenden Verbindungen: Der Agent fragt alle paar Sekunden nach.
+Fühlt sich an wie ein Netzwerkdrucker: exe starten, im Inventar unter «Druckliste» zulassen, fertig.
 
-Aufruf:
-  python agent.py --vordergrund      mit Logausgabe im Fenster (zum Testen)
-  python agent.py --diagnose         Drucker, Band und Seitengrösse prüfen, nichts drucken
-  python agent.py --einmal           ein Durchgang, dann Ende
-  pythonw agent.py                   ohne Fenster (Aufgabenplanung), Log nur in die Datei
+- Server http://192.168.10.7:8080 ist eingebaut, der Drucker wird gesucht (erster Brother P-touch).
+- Kopplung: eigenes Token pro PC, gilt erst nach «Zulassen» durch einen Admin (kopplung.py).
+- Polling: Heartbeat → Auftrag holen → drucken → Ergebnis melden. Keine eingehenden Verbindungen.
+- Tray-Symbol mit Status und Menü (tray.py), Autostart über die Aufgabenplanung (autostart.py).
+- Die exe kopiert sich beim ersten Start nach %LOCALAPPDATA%\\InventarDruckAgent und startet
+  von dort (so zeigt der Autostart nicht auf den Download-Ordner). Eine neuere exe starten = Update.
+
+Aufruf (Entwicklung): python agent.py --vordergrund   (Log im Fenster, ohne Tray)
+Weitere Optionen: --diagnose, --einmal, --autostart-entfernen, --selbsttest DATEI
 """
 
 import argparse
 import base64
-import configparser
 import ctypes
 import io
 import logging
 import logging.handlers
 import os
+import shutil
 import socket
+import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import requests
 from PIL import Image
 
-from gemeinsam import DruckFehler, NichtBereit, rand_korrigieren
+import konfig as konfig_modul
+from gemeinsam import DruckFehler, Druckerstatus, NichtBereit, rand_korrigieren
+from kopplung import NichtGekoppelt, TokenSpeicher
 
-VERSION = "1.0.0"
-HIER = Path(__file__).resolve().parent
+VERSION = "2.0.0"
+EXE_NAME = "druck-agent.exe"
+GEFROREN = getattr(sys, "frozen", False)  # als exe (PyInstaller)
 log = logging.getLogger("agent")
 
 
-# ── Konfiguration ─────────────────────────────────────────────────────────
-
-def konfig_laden(pfad: Path) -> configparser.ConfigParser:
-    if not pfad.exists():
-        raise SystemExit(f"Konfiguration fehlt: {pfad}\nVorlage kopieren: copy config.example.ini config.ini")
-    konfig = configparser.ConfigParser(interpolation=None)
-    konfig.read(pfad, encoding="utf-8")
-    for abschnitt, schluessel in (("server", "url"), ("server", "token"), ("drucker", "name")):
-        if not konfig.get(abschnitt, schluessel, fallback="").strip():
-            raise SystemExit(f"In {pfad} fehlt [{abschnitt}] {schluessel}")
-    return konfig
-
-
-def logging_einrichten(konfig, vordergrund: bool) -> None:
-    datei = Path(konfig.get("agent", "logdatei", fallback="agent.log"))
-    if not datei.is_absolute():
-        datei = HIER / datei
-    stufe = logging.DEBUG if konfig.getboolean("agent", "debug", fallback=False) else logging.INFO
-
-    format_ = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
-    handler = [logging.handlers.RotatingFileHandler(datei, maxBytes=1_000_000, backupCount=3, encoding="utf-8")]
-    if vordergrund and sys.stdout:
-        handler.append(logging.StreamHandler(sys.stdout))
-    for h in handler:
-        h.setFormatter(format_)
-    logging.basicConfig(level=stufe, handlers=handler, force=True)
-    logging.getLogger("urllib3").setLevel(logging.WARNING)
-
-
-def nur_eine_instanz() -> None:
-    """Zweiter Start (z. B. Aufgabenplanung und Hand) beendet sich sofort."""
-    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\InventarDruckAgent")
-    if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-        log.info("Agent läuft schon, beende diese Instanz.")
-        raise SystemExit(0)
-
-
-def druckweg_laden(konfig):
-    weg = konfig.get("drucker", "druckweg", fallback="bpac").strip().lower()
-    if weg == "bpac":
-        from druckweg_bpac import BpacDruckweg
-        return BpacDruckweg(konfig)
-    if weg in ("gdi", "win32", "pywin32"):
-        from druckweg_gdi import GdiDruckweg
-        return GdiDruckweg(konfig)
-    raise SystemExit(f"Unbekannter druckweg «{weg}» (bpac oder gdi)")
+class KeinDrucker(Exception):
+    """Kein Brother-P-touch-Drucker installiert (oder der eingestellte fehlt)."""
 
 
 # ── Server ────────────────────────────────────────────────────────────────
 
 class Server:
-    def __init__(self, konfig):
-        self.url = konfig.get("server", "url").rstrip("/") + "/api/print-agent"
-        self.timeout = konfig.getfloat("server", "timeout_s", fallback=15)
-        self.name = konfig.get("agent", "name", fallback="").strip() or socket.gethostname()
+    def __init__(self, url: str, name: str, timeout: float = 15):
+        self.url = url.rstrip("/") + "/api/print-agent"
+        self.name = name
+        self.timeout = timeout
         self.sitzung = requests.Session()
-        self.sitzung.headers.update({
-            "Authorization": f"Bearer {konfig.get('server', 'token').strip()}",
-            "Accept": "application/json",
-            "User-Agent": f"inventar-druck-agent/{VERSION}",
-        })
+        self.sitzung.headers.update({"Accept": "application/json", "User-Agent": f"inventar-druck-agent/{VERSION}"})
+
+    def token_setzen(self, token: str) -> None:
+        self.sitzung.headers["Authorization"] = f"Bearer {token}"
 
     def _post(self, pfad: str, daten: dict) -> requests.Response:
-        antwort = self.sitzung.post(f"{self.url}/{pfad}", json={"name": self.name, **daten}, timeout=self.timeout)
-        if antwort.status_code in (401, 403, 503):
-            # Konfigurationsfehler: deutlich melden, nicht still weiter versuchen
-            raise PermissionError(f"Server lehnt ab ({antwort.status_code}): {antwort.text[:200]}")
+        antwort = self.sitzung.post(f"{self.url}/{pfad}", json=daten, timeout=self.timeout)
+        if antwort.status_code in (401, 403, 429):
+            try:
+                inhalt = antwort.json()
+            except ValueError:
+                inhalt = {}
+            meldung = inhalt.get("message") or antwort.text[:200]
+            if inhalt.get("kopplung"):
+                raise NichtGekoppelt(inhalt["kopplung"], meldung)
+            # LAN-/Proxy-Prüfung oder zu viele Anfragen: Einstellung, nicht still weiter versuchen
+            raise PermissionError(f"Server lehnt ab ({antwort.status_code}): {meldung}")
         antwort.raise_for_status()
         return antwort
 
-    def heartbeat(self, bandbreite, druckerstatus: str) -> dict:
+    def koppeln(self, token: str, drucker) -> str:
+        daten = self._post("pair", {"token": token, "name": self.name, "drucker": drucker, "version": VERSION}).json()["data"]
+        return daten["kopplung"]
+
+    def heartbeat(self, bandbreite, status: Druckerstatus, drucker) -> dict:
         return self._post("heartbeat", {
-            "bandbreite": bandbreite, "druckerstatus": druckerstatus[:255], "version": VERSION,
+            "name": self.name, "drucker": drucker, "bandbreite": bandbreite,
+            "druckerstatus": status.text[:255], "version": VERSION,
         }).json()["data"]
 
     def abholen(self, bandbreite):
@@ -117,56 +91,142 @@ class Server:
     def melden(self, auftrag_id: int, status: str, meldung: str = None) -> None:
         self._post(f"jobs/{auftrag_id}/result", {"status": status, "meldung": (meldung or "")[:2000] or None})
 
+    def teststreifen(self) -> str:
+        return self._post("test", {}).json()["message"]
+
 
 # ── Agent ─────────────────────────────────────────────────────────────────
 
 class Agent:
-    def __init__(self, konfig):
+    """
+    Zustände (für das Tray-Symbol): start, nicht_gekoppelt, bereit, druckt, fehler.
+    weg_fabrik() liefert den Druckweg oder wirft KeinDrucker; sie wird erneut versucht,
+    bis ein Drucker da ist (z. B. später eingesteckt).
+    """
+
+    def __init__(self, konfig, server: Server, speicher: TokenSpeicher, weg_fabrik):
         self.konfig = konfig
-        self.server = Server(konfig)
-        self.weg = druckweg_laden(konfig)
+        self.server = server
+        self.speicher = speicher
+        self.weg_fabrik = weg_fabrik
+        self.weg = None
         self.intervall = konfig.getfloat("agent", "intervall_s", fallback=4)
         self.sammeln_s = konfig.getfloat("agent", "sammeln_s", fallback=0)
         band = konfig.get("drucker", "bandbreite", fallback="auto").strip().lower()
         self.band_fest = int(band) if band.isdigit() else None
         self.korrektur_erstes = konfig.getfloat("drucker", "rand_korrektur_erstes_mm", fallback=0)
         self.korrektur_alle = konfig.getfloat("drucker", "rand_korrektur_mm", fallback=0)
-        # Ergebnisse, die der Server nicht angenommen hat (Netzwerk weg): später nochmals
-        self.offene_meldungen = []
+        self.offene_meldungen = []  # Ergebnisse, die der Server nicht angenommen hat
+        self.kopplung = None  # wartet | zugelassen | abgelehnt
+        self.band_server = None  # eingelegtes Band laut Server (Treiber oder Web-App)
+        self.zustand, self.zustand_text = "start", "startet …"
+        self.bei_zustand = None
+        self._stopp = threading.Event()
 
-    def laufen(self, einmal: bool = False) -> None:
-        log.info("Druck-Agent %s gestartet: %s, Druckweg %s, Drucker «%s»",
-                 VERSION, self.server.url, self.weg.name, self.konfig.get("drucker", "name"))
-        pause = self.intervall
-        while True:
+    # ── Zustand ───────────────────────────────────────────────────────────
+    def _setzen(self, zustand: str, text: str) -> None:
+        if (zustand, text) == (self.zustand, self.zustand_text):
+            return
+        self.zustand, self.zustand_text = zustand, text
+        log.info("Zustand: %s", text)
+        if self.bei_zustand:
             try:
-                gedruckt = self.durchgang()
-                pause = self.intervall
-                if gedruckt and not einmal:
-                    continue  # gleich nach dem nächsten Auftrag fragen
+                self.bei_zustand(zustand, text)
+            except Exception:
+                log.debug("Tray nicht aktualisiert", exc_info=True)
+
+    @property
+    def drucker_name(self):
+        return getattr(self.weg, "drucker", None)
+
+    # ── Schleife ──────────────────────────────────────────────────────────
+    def laufen(self, einmal: bool = False) -> None:
+        log.info("Druck-Agent %s, Server %s, PC «%s»", VERSION, self.server.url, self.server.name)
+        pause = self.intervall
+        while not self._stopp.is_set():
+            try:
+                if not self.koppeln():
+                    pause = 60 if self.kopplung == "abgelehnt" else 5
+                else:
+                    gedruckt = self.durchgang()
+                    pause = self.intervall
+                    if gedruckt and not einmal:
+                        continue  # gleich nach dem nächsten Auftrag fragen
+            except NichtGekoppelt as e:
+                if e.kopplung == "unbekannt":
+                    # Im Inventar entfernt: neues Token, neue Anfrage
+                    log.warning("Server kennt diesen Agent nicht mehr, koppele neu.")
+                    self.speicher.loeschen()
+                self.kopplung = None if e.kopplung == "unbekannt" else e.kopplung
+                pause = 2
             except PermissionError as e:
-                log.error("%s — Token und Server-URL in config.ini prüfen.", e)
+                self._setzen("fehler", str(e))
                 pause = 60
             except requests.RequestException as e:
-                log.warning("Server nicht erreichbar: %s", e)
-                pause = min(60, pause * 2)  # sanft zurückhalten, solange der Server weg ist
-            except Exception:
+                self._setzen("fehler", f"Inventar-Server nicht erreichbar ({self.server.url})")
+                log.debug("Netzwerkfehler: %s", e)
+                pause = min(60, max(pause, self.intervall) * 2)
+            except Exception as e:
                 log.exception("Unerwarteter Fehler")
+                self._setzen("fehler", f"Fehler: {e}")
                 pause = 30
             if einmal:
                 return
-            time.sleep(pause)
+            self._stopp.wait(pause)
+
+    def stoppen(self) -> None:
+        self._stopp.set()
+
+    def koppeln(self) -> bool:
+        """True, wenn zugelassen. Sonst Kopplungsanfrage senden bzw. Stand abfragen."""
+        if self.kopplung == "zugelassen":
+            return True
+        token = self.speicher.holen_oder_erzeugen()
+        self.server.token_setzen(token)
+        self._drucker_suchen()
+        self.kopplung = self.server.koppeln(token, self.drucker_name)
+        if self.kopplung == "zugelassen":
+            log.info("Zugelassen.")
+            return True
+        if self.kopplung == "abgelehnt":
+            self._setzen("nicht_gekoppelt", "Abgelehnt – im Inventar unter Druckliste zulassen oder «Neu koppeln»")
+        else:
+            self._setzen("nicht_gekoppelt", "Wartet auf Zulassung im Inventar (Druckliste)")
+        return False
+
+    def neu_koppeln(self) -> None:
+        self.speicher.loeschen()
+        self.kopplung = None
+
+    def _drucker_suchen(self) -> None:
+        if self.weg is None:
+            try:
+                self.weg = self.weg_fabrik()
+                log.info("Drucker: «%s» über %s", self.weg.drucker, self.weg.name)
+            except KeinDrucker as e:
+                log.debug("%s", e)
 
     def durchgang(self) -> bool:
         """Ein Durchgang. True, wenn ein Auftrag bearbeitet wurde."""
         self.meldungen_nachholen()
+        self._drucker_suchen()
 
-        status = self.weg.status()
+        if self.weg is None:
+            status = Druckerstatus(False, None, "kein Brother-P-touch-Drucker gefunden")
+        else:
+            status = self.weg.status()
         band = self.band_fest or status.bandbreite
-        self.server.heartbeat(band, status.text)
+        antwort = self.server.heartbeat(band, status, self.drucker_name)
+        self.band_server = antwort.get("bandbreite")
+
         if not status.bereit:
-            log.debug("Drucker nicht bereit: %s", status.text)
+            self._setzen("fehler", f"Drucker: {status.text}")
             return False
+        if not (band or self.band_server):
+            # Ohne bekanntes Band nichts holen: sonst landet ein 24-mm-Auftrag auf 12-mm-Band
+            self._setzen("nicht_gekoppelt", "Band unbekannt – im Inventar unter Druckliste das eingelegte Band wählen")
+            return False
+        self._setzen("bereit", f"Bereit · {self.drucker_name} · {band or self.band_server}-mm-Band")
 
         auftrag = self.server.abholen(band)
         if not auftrag:
@@ -192,6 +252,7 @@ class Agent:
 
     def drucken(self, auftraege: list) -> None:
         ids = [a["id"] for a in auftraege]
+        nummern = ", ".join(f"#{i}" for i in ids)
         try:
             bilder = []
             for a in auftraege:
@@ -204,11 +265,10 @@ class Agent:
             ]
             streifen = {**auftraege[0], "schnitt": "einzeln" if einzeln else "kette"}
 
-            log.info("Drucke Auftrag %s: %d Etiketten auf %s mm", ", ".join(f"#{i}" for i in ids),
-                     len(bilder), streifen["bandbreite"])
+            self._setzen("druckt", f"Druckt Auftrag {nummern} ({len(bilder)} Etiketten)")
             start = time.monotonic()
             self.weg.drucken(streifen, bilder)
-            log.info("Fertig in %.1f s", time.monotonic() - start)
+            log.info("Auftrag %s fertig in %.1f s", nummern, time.monotonic() - start)
             ergebnis = ("done", None)
         except NichtBereit as e:
             log.warning("Nicht gedruckt, zurück in die Warteschlange: %s", e)
@@ -220,6 +280,10 @@ class Agent:
             log.exception("Unerwarteter Fehler beim Drucken")
             ergebnis = ("failed", f"{type(e).__name__}: {e}")
 
+        if ergebnis[0] == "done":
+            self._setzen("bereit", f"Bereit · {self.drucker_name} · zuletzt Auftrag {nummern} gedruckt")
+        else:
+            self._setzen("fehler", f"Auftrag {nummern}: {ergebnis[1]}")
         for auftrag_id in ids:
             self.melden(auftrag_id, *ergebnis)
 
@@ -235,37 +299,217 @@ class Agent:
         for meldung in offen:
             self.melden(*meldung)
 
+    def teststreifen(self) -> str:
+        return self.server.teststreifen()
+
+
+# ── Druckweg ──────────────────────────────────────────────────────────────
+
+def weg_fabrik(konfig):
+    """Druckweg für den eingestellten oder gefundenen Drucker. Standard gdi, b-PAC nur auf Wunsch."""
+    def erzeugen():
+        import drucker_suche
+
+        name = konfig.get("drucker", "name").strip() or drucker_suche.finden()
+        if not name:
+            raise KeinDrucker("Kein Brother-P-touch-Drucker in der Windows-Druckerliste.")
+        if name not in [n for n, _ in drucker_suche.alle()]:
+            raise KeinDrucker(f"Drucker «{name}» ist nicht installiert.")
+        konfig.set("drucker", "name", name)
+
+        if konfig.get("drucker", "druckweg").strip().lower() == "bpac":
+            try:
+                from druckweg_bpac import BpacDruckweg
+                return BpacDruckweg(konfig)
+            except (SystemExit, Exception) as e:
+                log.warning("b-PAC nicht verwendbar (%s), drucke über den Windows-Treiber.", e)
+        from druckweg_gdi import GdiDruckweg
+        return GdiDruckweg(konfig)
+    return erzeugen
+
+
+# ── Windows-Hilfen ────────────────────────────────────────────────────────
+
+def nachricht(text: str, titel: str = "Druck-Agent", frage: bool = False) -> bool:
+    """Meldungsfenster. frage=True: Ja/Nein, gibt True bei Ja zurück."""
+    MB_YESNO, MB_ICONINFORMATION, MB_SETFOREGROUND, IDYES = 0x4, 0x40, 0x10000, 6
+    flags = MB_ICONINFORMATION | MB_SETFOREGROUND | (MB_YESNO if frage else 0)
+    return ctypes.windll.user32.MessageBoxW(None, text, titel, flags) == IDYES
+
+
+def druckeinstellungen_oeffnen(drucker) -> None:
+    if drucker:
+        subprocess.Popen(["rundll32", "printui.dll,PrintUIEntry", "/e", "/n", drucker])
+    else:
+        os.startfile("ms-settings:printers")
+
+
+def nur_eine_instanz() -> bool:
+    ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\InventarDruckAgent")
+    return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+
+
+def installieren_und_starten(args) -> None:
+    """
+    Läuft die exe nicht aus dem Datenordner (z. B. aus «Downloads»): dorthin kopieren und von
+    dort starten. Läuft dort schon ein Agent, ist die Datei gesperrt → Hinweis.
+    """
+    ziel = konfig_modul.DATEN / EXE_NAME
+    quelle = Path(sys.executable)
+    if quelle.resolve() == ziel.resolve():
+        return
+    konfig_modul.DATEN.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copy2(quelle, ziel)
+    except PermissionError:
+        nachricht("Der Druck-Agent läuft schon (Symbol unten rechts in der Taskleiste).\n\n"
+                  "Zum Aktualisieren dort «Beenden» wählen und diese Datei nochmals starten.")
+        sys.exit(0)
+    umgebung = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}  # eigener Entpack-Ordner
+    subprocess.Popen([str(ziel), *args], cwd=str(ziel.parent), env=umgebung,
+                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+    sys.exit(0)
+
+
+def erster_start_hinweis(drucker_finden) -> None:
+    """Einmal pro PC: zulassen und Treiber-Standards (Kettendruck, Halbschnitt)."""
+    merker = konfig_modul.DATEN / "hinweis-gezeigt"
+    if merker.exists():
+        return
+    merker.touch()
+    try:
+        drucker = drucker_finden()
+    except Exception:
+        drucker = None
+    text = (
+        "Der Druck-Agent hat sich beim Inventar gemeldet.\n\n"
+        "1. Im Inventar unter «Druckliste» den neuen Drucker zulassen (Admin).\n\n"
+        "2. Wichtig: Im Brother-Treiber müssen «Kettendruck» und «Halbschnitt» als Standard "
+        "eingestellt sein (Druckeinstellungen des Druckers). Diese Standards gelten auch für den "
+        "P-touch Editor.\n\n"
+        + (f"Gefundener Drucker: {drucker}\n\n" if drucker else
+           "Achtung: Kein Brother-P-touch-Drucker gefunden. Bitte Drucker anschliessen und Treiber installieren.\n\n")
+        + "Druckeinstellungen jetzt öffnen?"
+    )
+    if nachricht(text, "Druck-Agent – erster Start", frage=True):
+        druckeinstellungen_oeffnen(drucker)
+
 
 # ── Start ─────────────────────────────────────────────────────────────────
 
+def logging_einrichten(konfig, konsole: bool) -> Path:
+    datei = konfig_modul.DATEN / "agent.log"
+    datei.parent.mkdir(parents=True, exist_ok=True)
+    stufe = logging.DEBUG if konfig.getboolean("agent", "debug", fallback=False) else logging.INFO
+    format_ = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
+    handler = [logging.handlers.RotatingFileHandler(datei, maxBytes=1_000_000, backupCount=3, encoding="utf-8")]
+    if konsole and sys.stdout:
+        handler.append(logging.StreamHandler(sys.stdout))
+    for h in handler:
+        h.setFormatter(format_)
+    logging.basicConfig(level=stufe, handlers=handler, force=True)
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
+    logging.getLogger("PIL").setLevel(logging.WARNING)
+    return datei
+
+
+def selbsttest(pfad: str) -> None:
+    """Für CI: Lassen sich alle Module in der exe laden?"""
+    import pystray  # noqa: F401
+    import pythoncom  # noqa: F401
+    import win32com.client  # noqa: F401
+    import win32crypt  # noqa: F401
+    import win32print  # noqa: F401
+
+    import autostart  # noqa: F401
+    import drucker_suche
+    import druckweg_bpac  # noqa: F401
+    import druckweg_gdi  # noqa: F401
+    import tray  # noqa: F401
+
+    drucker = drucker_suche.alle()
+    Path(pfad).write_text(f"ok {VERSION}, {len(drucker)} Drucker\n", encoding="utf-8")
+
+
+def diagnose(konfig) -> None:
+    import drucker_suche
+
+    zeilen = [f"Druck-Agent {VERSION}, Python {sys.version.split()[0]} ({ctypes.sizeof(ctypes.c_void_p) * 8}-bit)",
+              f"Datenordner: {konfig_modul.DATEN}", f"Server: {konfig.get('server', 'url')}", "", "Installierte Drucker:"]
+    for name, treiber in drucker_suche.alle():
+        zeilen.append(f"  {'*' if drucker_suche.ist_ptouch(name, treiber) else ' '} {name} (Treiber {treiber})")
+    try:
+        weg = weg_fabrik(konfig)()
+        zeilen += ["", f"Druckweg: {weg.name}, Drucker «{weg.drucker}»", *weg.diagnose()]
+    except Exception as e:
+        zeilen.append(f"Druckweg: FEHLER {e}")
+    try:
+        r = requests.get(konfig.get("server", "url").rstrip("/") + "/api/version", timeout=10)
+        zeilen.append(f"Server erreichbar: {r.status_code} {r.text[:100]}")
+    except Exception as e:
+        zeilen.append(f"Server: FEHLER {e}")
+
+    datei = konfig_modul.DATEN / "diagnose.txt"
+    datei.write_text("\n".join(zeilen) + "\n", encoding="utf-8")
+    if sys.stdout:
+        print("\n".join(zeilen))
+    if GEFROREN:
+        os.startfile(datei)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Druck-Agent der Inventarverwaltung")
-    parser.add_argument("--konfig", default=str(HIER / "config.ini"), help="Pfad zur config.ini")
-    parser.add_argument("--vordergrund", action="store_true", help="Log auch im Fenster ausgeben")
+    parser.add_argument("--vordergrund", action="store_true", help="ohne Tray, Log im Fenster (Entwicklung)")
     parser.add_argument("--einmal", action="store_true", help="nur ein Durchgang")
-    parser.add_argument("--diagnose", action="store_true", help="Drucker prüfen, nichts drucken")
+    parser.add_argument("--diagnose", action="store_true", help="Drucker und Server prüfen, nichts drucken")
+    parser.add_argument("--autostart-entfernen", action="store_true", help="Autostart entfernen und beenden")
+    parser.add_argument("--selbsttest", metavar="DATEI", help=argparse.SUPPRESS)
+    parser.add_argument("--version", action="version", version=VERSION)
     args = parser.parse_args()
 
-    os.chdir(HIER)
-    konfig = konfig_laden(Path(args.konfig))
-    logging_einrichten(konfig, args.vordergrund or args.diagnose)
+    if args.selbsttest:
+        selbsttest(args.selbsttest)
+        return
+    if args.autostart_entfernen:
+        import autostart
+        autostart.entfernen()
+        return
+    if GEFROREN and not args.diagnose:
+        installieren_und_starten(sys.argv[1:])
+
+    konfig_modul.vorlage_anlegen()
+    konfig = konfig_modul.laden()
+    logdatei = logging_einrichten(konfig, args.vordergrund or args.diagnose)
 
     if args.diagnose:
-        weg = druckweg_laden(konfig)
-        print(f"Druck-Agent {VERSION}, Python {sys.version.split()[0]} ({ctypes.sizeof(ctypes.c_void_p) * 8}-bit)")
-        print(f"Druckweg: {weg.name}")
-        for zeile in weg.diagnose():
-            print(zeile)
-        status = weg.status()
-        print(f"Status: bereit={status.bereit}, Band={status.bandbreite}, {status.text}")
-        try:
-            print(f"Server: {Server(konfig).heartbeat(status.bandbreite, status.text)}")
-        except Exception as e:
-            print(f"Server: FEHLER {e}")
+        diagnose(konfig)
         return
 
-    nur_eine_instanz()
-    Agent(konfig).laufen(einmal=args.einmal)
+    if not nur_eine_instanz():
+        log.info("Agent läuft schon, beende diese Instanz.")
+        return
+
+    if GEFROREN and konfig.getboolean("agent", "autostart", fallback=True):
+        import autostart
+        try:
+            log.info("Autostart: %s", autostart.einrichten(Path(sys.executable)))
+        except Exception:
+            log.exception("Autostart nicht eingerichtet")
+
+    name = konfig.get("agent", "name").strip() or socket.gethostname()
+    server = Server(konfig.get("server", "url"), name, konfig.getfloat("server", "timeout_s"))
+    agent = Agent(konfig, server, TokenSpeicher(konfig_modul.DATEN / "token.dat"), weg_fabrik(konfig))
+
+    import drucker_suche
+    finden = lambda: konfig.get("drucker", "name").strip() or drucker_suche.finden()  # noqa: E731
+    threading.Thread(target=erster_start_hinweis, args=(finden,), daemon=True).start()
+
+    if args.vordergrund or args.einmal:
+        agent.laufen(einmal=args.einmal)
+        return
+
+    from tray import Tray
+    Tray(agent, logdatei, konfig_modul.INI, lambda: druckeinstellungen_oeffnen(agent.drucker_name or finden())).laufen(agent.laufen)
 
 
 if __name__ == "__main__":

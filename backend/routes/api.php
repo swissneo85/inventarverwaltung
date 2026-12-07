@@ -37,9 +37,12 @@ use App\Http\Controllers\Admin\BackupController;
 Route::post('/login', [AuthController::class, 'login']);
 Route::get('/version', fn() => response()->json(['version' => env('APP_VERSION', 'dev')]));
 
-// Druck-Agent auf Peters PC (print-agent/): Token aus PRINT_AGENT_TOKEN, nur aus dem LAN
+// Druck-Agent (druck-agent.exe): nur direkt aus dem LAN, eigenes Token pro Agent (Kopplung)
+Route::post('/print-agent/pair', [PrintAgentController::class, 'pair'])
+    ->middleware([PrintAgentAuth::class.':kopplung', 'throttle:30,1']);
 Route::prefix('print-agent')->middleware(PrintAgentAuth::class)->group(function () {
     Route::post('/heartbeat', [PrintAgentController::class, 'heartbeat']);
+    Route::post('/test', [PrintAgentController::class, 'teststreifen']);
     Route::post('/jobs/claim', [PrintAgentController::class, 'claim']);
     Route::post('/jobs/{id}/result', [PrintAgentController::class, 'result'])->whereNumber('id');
 });
@@ -176,10 +179,17 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/print/preview', [DruckController::class, 'vorschau']);
         Route::post('/print/jobs', [DruckController::class, 'drucken']);
         Route::post('/print/test', [DruckController::class, 'teststreifen']);
+        Route::patch('/print/agents/{id}/band', [DruckController::class, 'bandEinstellen'])->whereNumber('id');
     });
 
     // ─── LÖSCHEN + ADMIN-BEREICH — nur admin ───────────────────────────
     Route::middleware('role:admin')->group(function () {
+        // Druck-Agents koppeln (Zulassen / Ablehnen / Entfernen)
+        Route::get('/print/agents', [DruckController::class, 'agents']);
+        Route::post('/print/agents/{id}/zulassen', [DruckController::class, 'zulassen'])->whereNumber('id');
+        Route::post('/print/agents/{id}/ablehnen', [DruckController::class, 'ablehnen'])->whereNumber('id');
+        Route::delete('/print/agents/{id}', [DruckController::class, 'agentEntfernen'])->whereNumber('id');
+
 
         // Löschen
         Route::delete('/rooms/{id}', [RoomController::class, 'destroy']);

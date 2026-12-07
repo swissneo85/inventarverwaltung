@@ -1,0 +1,103 @@
+"""
+Konfiguration mit eingebauten Standards: Die exe läuft ohne jede Einstellung.
+
+Überschreiben in %LOCALAPPDATA%\InventarDruckAgent\druck-agent.ini (wird beim ersten Start
+mit allen Optionen auskommentiert angelegt; Tray-Menü «Einstellungen öffnen»).
+"""
+
+import configparser
+import os
+from pathlib import Path
+
+# Datenordner: Konfiguration, Token, Log, installierte exe
+DATEN = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "InventarDruckAgent"
+INI = DATEN / "druck-agent.ini"
+
+STANDARD = {
+    "server": {
+        # Interne Adresse der Inventar-VM (die Agent-API antwortet nur direkt aus dem LAN)
+        "url": "http://192.168.10.7:8080",
+        "timeout_s": "15",
+    },
+    "agent": {
+        "name": "",  # leer = Computername
+        "intervall_s": "4",
+        "sammeln_s": "0",
+        "debug": "false",
+        "autostart": "true",
+    },
+    "drucker": {
+        "name": "",  # leer = erster Brother-PT-Drucker aus der Windows-Druckerliste
+        "druckweg": "gdi",  # gdi = Windows-Treiber, bpac = Brother b-PAC (braucht .lbx-Vorlagen)
+        "bandbreite": "auto",  # auto = vom Drucker bzw. in der Web-App eingestellt; sonst 12, 18, 24
+        "rand_korrektur_erstes_mm": "0",
+        "rand_korrektur_mm": "0",
+    },
+    "bpac": {
+        "objekt": "bild",
+        "optionen_kette": "0x600",
+        "optionen_einzeln": "0x1",
+    },
+    "gdi": {
+        "ausrichtung": "quer",
+        "papierlaenge_setzen": "true",
+    },
+}
+
+VORLAGE = """\
+; Druck-Agent der Inventarverwaltung – Einstellungen
+; Alles ist auskommentiert: Es gelten die eingebauten Standards.
+; Zum Ändern das «;» vor einer Zeile entfernen, speichern und den Agent neu starten
+; (Tray-Symbol → Beenden, dann druck-agent.exe wieder starten).
+
+[server]
+; url = http://192.168.10.7:8080
+
+[agent]
+; Name in der Web-App (Standard: Computername)
+; name =
+; Aufträge, die innerhalb so vieler Sekunden nacheinander kommen, auf einen Streifen drucken
+; sammeln_s = 0
+; Ausführliches Log
+; debug = false
+; Beim Anmelden automatisch starten
+; autostart = true
+
+[drucker]
+; Name wie unter «Drucker & Scanner» (Standard: erster Brother-PT-Drucker)
+; name = Brother PT-P710BT
+; gdi = Windows-Treiber (Standard), bpac = Brother b-PAC SDK (braucht .lbx-Vorlagen, siehe README)
+; druckweg = gdi
+; Eingelegtes Band fest einstellen (Standard: in der Web-App unter Druckliste wählen)
+; bandbreite = 24
+; Rand-Ausgleich in mm, damit «Nur QR» mittig sitzt (positiv = hinten Weiss anhängen,
+; negativ = vorne Weiss wegnehmen). «erstes» gilt fürs erste Etikett eines Streifens.
+; rand_korrektur_erstes_mm = 0
+; rand_korrektur_mm = 0
+
+[bpac]
+; Eine .lbx-Vorlage pro Band mit Bildobjekt «bild» in voller Höhe
+; vorlage_24 = C:\Etiketten\etikett-24.lbx
+; vorlage_12 = C:\Etiketten\etikett-12.lbx
+; optionen_kette = 0x600
+
+[gdi]
+; quer = Etikettenlänge ist die Seitenbreite (P-touch-Treiber), hoch = gedreht
+; ausrichtung = quer
+; papierlaenge_setzen = true
+"""
+
+
+def laden(pfad: Path = INI) -> configparser.ConfigParser:
+    konfig = configparser.ConfigParser(interpolation=None)
+    konfig.read_dict(STANDARD)
+    if pfad.exists():
+        konfig.read(pfad, encoding="utf-8")
+    return konfig
+
+
+def vorlage_anlegen(pfad: Path = INI) -> None:
+    """Legt die ini mit allen Optionen auskommentiert an, falls es sie noch nicht gibt."""
+    if not pfad.exists():
+        pfad.parent.mkdir(parents=True, exist_ok=True)
+        pfad.write_text(VORLAGE, encoding="utf-8")

@@ -4,9 +4,9 @@ Aufruf im Ordner print-agent: python -m unittest discover -s tests
 """
 
 import base64
-import configparser
 import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -16,7 +16,10 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import agent as agent_modul  # noqa: E402
+import konfig as konfig_modul  # noqa: E402
+from drucker_suche import ist_ptouch, waehlen  # noqa: E402
 from gemeinsam import DruckFehler, Druckerstatus, NichtBereit, bandbreite_aus_text, mm_zu_px, rand_korrigieren  # noqa: E402
+from kopplung import NichtGekoppelt, TokenSpeicher  # noqa: E402
 
 
 def png(breite=40, hoehe=20, schwarz_ab=10) -> str:
@@ -37,16 +40,29 @@ def auftrag(id_=1, anzahl=2, band=24, schnitt="kette"):
 
 
 class FalscherServer:
-    def __init__(self, auftraege=()):
+    def __init__(self, auftraege=(), kopplung="zugelassen", band_server=None):
         self.auftraege = list(auftraege)
-        self.meldungen = []
-        self.heartbeats = []
-        self.abgeholt_mit = []
+        self.kopplung = kopplung
+        self.band_server = band_server
+        self.meldungen, self.heartbeats, self.abgeholt_mit, self.kopplungen = [], [], [], []
         self.melden_kaputt = False
+        self.heartbeat_fehler = None
+        self.token = None
+        self.name = "PC"
+        self.url = "http://test"
 
-    def heartbeat(self, band, text):
-        self.heartbeats.append((band, text))
-        return {"offen": len(self.auftraege)}
+    def token_setzen(self, token):
+        self.token = token
+
+    def koppeln(self, token, drucker):
+        self.kopplungen.append((token, drucker))
+        return self.kopplung
+
+    def heartbeat(self, band, status, drucker):
+        if self.heartbeat_fehler:
+            raise self.heartbeat_fehler
+        self.heartbeats.append((band, status.text, drucker))
+        return {"offen": len(self.auftraege), "bandbreite": band or self.band_server}
 
     def abholen(self, band):
         self.abgeholt_mit.append(band)
@@ -60,6 +76,7 @@ class FalscherServer:
 
 class FalscherDruckweg:
     name = "Test"
+    drucker = "Brother PT-P710BT"
 
     def __init__(self, status=None, fehler=None):
         self._status = status or Druckerstatus(True, 24, "bereit, 24mm")
@@ -75,23 +92,35 @@ class FalscherDruckweg:
         self.gedruckt.append((auftrag, bilder))
 
 
-def agent(server, weg, **konfig):
-    a = agent_modul.Agent.__new__(agent_modul.Agent)
-    a.konfig = configparser.ConfigParser()
-    a.konfig.read_dict({"drucker": {"name": "Test"}})
-    a.server, a.weg = server, weg
-    a.intervall, a.sammeln_s = 0, 0
-    a.band_fest = konfig.get("band_fest")
-    a.korrektur_erstes = konfig.get("korrektur_erstes", 0)
-    a.korrektur_alle = konfig.get("korrektur_alle", 0)
-    a.offene_meldungen = []
-    return a
+class Agent(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.speicher = TokenSpeicher(Path(self.tmp.name) / "token.dat")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def agent(self, server, weg=None, **drucker):
+        konfig = konfig_modul.laden(Path(self.tmp.name) / "fehlt.ini")
+        for k, v in drucker.items():
+            konfig.set("drucker", k, str(v))
+        weg = weg or FalscherDruckweg()
+
+        def fabrik():
+            if weg == "keiner":
+                raise agent_modul.KeinDrucker("keiner")
+            return weg
+
+        a = agent_modul.Agent(konfig, server, self.speicher, fabrik)
+        a.intervall = 0
+        return a
 
 
-class AgentTest(unittest.TestCase):
+class DruckenTest(Agent):
     def test_druckt_auftrag_als_einen_streifen_und_meldet_done(self):
         server, weg = FalscherServer([auftrag(7, 3)]), FalscherDruckweg()
-        self.assertTrue(agent(server, weg).durchgang())
+        a = self.agent(server, weg)
+        a.laufen(einmal=True)
 
         self.assertEqual(1, len(weg.gedruckt))
         streifen, bilder = weg.gedruckt[0]
@@ -99,47 +128,131 @@ class AgentTest(unittest.TestCase):
         self.assertEqual("kette", streifen["schnitt"])
         self.assertEqual([(7, "done", None)], server.meldungen)
         self.assertEqual([24], server.abgeholt_mit)  # nur Aufträge fürs eingelegte Band
+        self.assertEqual("bereit", a.zustand)
 
     def test_drucker_nicht_bereit_holt_nichts_ab(self):
         server = FalscherServer([auftrag()])
-        weg = FalscherDruckweg(Druckerstatus(False, None, "offline"))
+        a = self.agent(server, FalscherDruckweg(Druckerstatus(False, None, "offline")))
+        a.laufen(einmal=True)
 
-        self.assertFalse(agent(server, weg).durchgang())
         self.assertEqual([], server.abgeholt_mit)
-        self.assertEqual([(None, "offline")], server.heartbeats)
+        self.assertEqual([(None, "offline", "Brother PT-P710BT")], server.heartbeats)
+        self.assertEqual("fehler", a.zustand)
+
+    def test_ohne_bekanntes_band_wird_nichts_geholt(self):
+        server = FalscherServer([auftrag()])
+        a = self.agent(server, FalscherDruckweg(Druckerstatus(True, None, "bereit, Band unbekannt")))
+        a.laufen(einmal=True)
+
+        self.assertEqual([], server.abgeholt_mit)
+        self.assertIn("Band unbekannt", a.zustand_text)
+
+    def test_band_aus_der_web_app(self):
+        server = FalscherServer([auftrag(band=12)], band_server=12)
+        weg = FalscherDruckweg(Druckerstatus(True, None, "bereit, Band unbekannt"))
+        self.agent(server, weg).laufen(einmal=True)
+
+        # Der Agent kennt das Band nicht, der Server wählt nach dem eingestellten
+        self.assertEqual([None], server.abgeholt_mit)
+        self.assertEqual(1, len(weg.gedruckt))
+
+    def test_kein_drucker_meldet_das_dem_server(self):
+        server = FalscherServer([auftrag()])
+        a = self.agent(server, "keiner")
+        a.laufen(einmal=True)
+
+        self.assertEqual([(None, "kein Brother-P-touch-Drucker gefunden", None)], server.heartbeats)
+        self.assertEqual([], server.abgeholt_mit)
 
     def test_druckfehler_meldet_failed(self):
         server = FalscherServer([auftrag(3)])
-        agent(server, FalscherDruckweg(fehler=DruckFehler("Band leer"))).durchgang()
+        self.agent(server, FalscherDruckweg(fehler=DruckFehler("Band leer"))).laufen(einmal=True)
         self.assertEqual([(3, "failed", "Band leer")], server.meldungen)
 
     def test_nicht_bereit_beim_drucken_gibt_auftrag_zurueck(self):
         server = FalscherServer([auftrag(4)])
-        agent(server, FalscherDruckweg(fehler=NichtBereit("Deckel offen"))).durchgang()
+        self.agent(server, FalscherDruckweg(fehler=NichtBereit("Deckel offen"))).laufen(einmal=True)
         self.assertEqual([(4, "zurueck", "Deckel offen")], server.meldungen)
 
     def test_meldung_wird_nachgeholt_wenn_server_weg_war(self):
         server = FalscherServer([auftrag(5)])
         server.melden_kaputt = True
-        a = agent(server, FalscherDruckweg())
-        a.durchgang()
+        a = self.agent(server)
+        a.laufen(einmal=True)
         self.assertEqual([], server.meldungen)
 
         server.melden_kaputt = False
-        a.durchgang()
+        a.laufen(einmal=True)
         self.assertEqual([(5, "done", None)], server.meldungen)
+
+    def test_server_nicht_erreichbar(self):
+        server = FalscherServer()
+        server.heartbeat_fehler = requests.ConnectionError("weg")
+        a = self.agent(server)
+        a.laufen(einmal=True)
+        self.assertEqual("fehler", a.zustand)
+        self.assertIn("nicht erreichbar", a.zustand_text)
 
     def test_feste_bandbreite_aus_konfig(self):
         server = FalscherServer()
-        agent(server, FalscherDruckweg(Druckerstatus(True, None, "bereit")), band_fest=12).durchgang()
+        self.agent(server, FalscherDruckweg(Druckerstatus(True, None, "bereit")), bandbreite=12).laufen(einmal=True)
         self.assertEqual([12], server.abgeholt_mit)
 
     def test_rand_korrektur_nur_beim_ersten_etikett(self):
         server, weg = FalscherServer([auftrag(1, 2)]), FalscherDruckweg()
-        agent(server, weg, korrektur_erstes=2.0).durchgang()
+        self.agent(server, weg, rand_korrektur_erstes_mm=2.0).laufen(einmal=True)
         _, bilder = weg.gedruckt[0]
         self.assertEqual(40 + mm_zu_px(2.0), bilder[0].width)
         self.assertEqual(40, bilder[1].width)
+
+
+class KopplungTest(Agent):
+    def test_erster_start_erzeugt_token_und_wartet(self):
+        server = FalscherServer([auftrag()], kopplung="wartet")
+        a = self.agent(server)
+        a.laufen(einmal=True)
+
+        token = self.speicher.laden()
+        self.assertGreaterEqual(len(token), 32)
+        self.assertEqual([(token, "Brother PT-P710BT")], server.kopplungen)
+        self.assertEqual(token, server.token)
+        self.assertEqual([], server.heartbeats)  # vor der Zulassung nichts
+        self.assertEqual("nicht_gekoppelt", a.zustand)
+
+        # Admin lässt zu: nächster Durchgang druckt, mit demselben Token
+        server.kopplung = "zugelassen"
+        a.laufen(einmal=True)
+        self.assertEqual(token, server.kopplungen[-1][0])
+        self.assertEqual([(1, "done", None)], server.meldungen)
+
+    def test_abgelehnt(self):
+        a = self.agent(FalscherServer(kopplung="abgelehnt"))
+        a.laufen(einmal=True)
+        self.assertIn("Abgelehnt", a.zustand_text)
+
+    def test_im_inventar_entfernt_neues_token(self):
+        server = FalscherServer()
+        a = self.agent(server)
+        a.laufen(einmal=True)
+        altes = self.speicher.laden()
+
+        server.heartbeat_fehler = NichtGekoppelt("unbekannt")
+        a.laufen(einmal=True)
+        self.assertIsNone(self.speicher.laden())
+
+        server.heartbeat_fehler = None
+        server.kopplung = "wartet"
+        a.laufen(einmal=True)
+        self.assertNotEqual(altes, self.speicher.laden())
+        self.assertEqual("nicht_gekoppelt", a.zustand)
+
+    def test_token_speicher(self):
+        self.assertIsNone(self.speicher.laden())
+        t = self.speicher.holen_oder_erzeugen()
+        self.assertEqual(t, TokenSpeicher(self.speicher.pfad).laden())
+        self.assertEqual(t, self.speicher.holen_oder_erzeugen())
+        self.speicher.loeschen()
+        self.assertIsNone(self.speicher.laden())
 
 
 class GemeinsamTest(unittest.TestCase):
@@ -155,6 +268,35 @@ class GemeinsamTest(unittest.TestCase):
         self.assertEqual(40 - 7, rand_korrigieren(bild, -7 * 25.4 / 180).width)
         # Mehr als der weisse Rand: höchstens bis zum ersten Schwarz
         self.assertEqual(30, rand_korrigieren(bild, -10).width)
+
+    def test_drucker_suche(self):
+        drucker = [
+            ("Microsoft Print to PDF", "Microsoft Print To PDF"),
+            ("Brother MFC-L2710DW series", "Brother MFC-L2710DW series"),
+            ("Etiketten", "Brother PT-P710BT"),
+            ("Brother PT-P750W", "Brother PT-P750W"),
+        ]
+        self.assertEqual("Etiketten", waehlen(drucker))
+        self.assertTrue(ist_ptouch("Brother PT-P710BT"))
+        self.assertTrue(ist_ptouch("Brother PT P900W"))
+        self.assertFalse(ist_ptouch("Brother MFC-L2710DW"))
+        self.assertFalse(ist_ptouch("Dymo LabelWriter", "PT-irgendwas"))
+        self.assertIsNone(waehlen([("HP LaserJet", "HP")]))
+
+    def test_konfig_standards_ohne_datei(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            k = konfig_modul.laden(Path(tmp) / "fehlt.ini")
+            self.assertEqual("http://192.168.10.7:8080", k.get("server", "url"))
+            self.assertEqual("gdi", k.get("drucker", "druckweg"))
+
+            # Die angelegte Vorlage ist komplett auskommentiert: ändert nichts
+            ini = Path(tmp) / "druck-agent.ini"
+            konfig_modul.vorlage_anlegen(ini)
+            self.assertEqual("http://192.168.10.7:8080", konfig_modul.laden(ini).get("server", "url"))
+
+            ini.write_text("[server]\nurl = http://anders:1\n", encoding="utf-8")
+            self.assertEqual("http://anders:1", konfig_modul.laden(ini).get("server", "url"))
+            self.assertEqual("gdi", konfig_modul.laden(ini).get("drucker", "druckweg"))
 
 
 if __name__ == "__main__":

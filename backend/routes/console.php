@@ -42,6 +42,9 @@ Artisan::command('druckauftraege:prune', function () {
         ->where('updated_at', '<', now()->subDays(config('etiketten.aufbewahrung_tage')))
         ->delete();
     $this->info("{$anzahl} alte Druckaufträge gelöscht.");
+    // Kopplungsanfragen, die nie zugelassen wurden, nach 7 Tagen weg (die exe fragt dann neu an)
+    $anfragen = \App\Models\PrintAgent::wartend()->where('updated_at', '<', now()->subDays(7))->delete();
+    $this->info("{$anfragen} alte Kopplungsanfragen gelöscht.");
 })->purpose('Alte Druckaufträge löschen');
 
 Schedule::command('druckauftraege:prune')->daily()->at('04:50');

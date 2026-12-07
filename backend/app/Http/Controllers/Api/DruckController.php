@@ -42,7 +42,58 @@ class DruckController extends BaseApiController
             'vorlagen' => collect(Vorlagen::NAMEN)->map(fn ($name, $id) => ['id' => $id, 'name' => $name])->values(),
             'bandbreiten' => Vorlagen::bandbreiten(),
             'standard_bandbreite' => $agent['bandbreite'] ?? config('etiketten.standard_bandbreite'),
+            // Neue Druck-Agents, die auf die Zulassung warten (nur für Admins)
+            'kopplungen' => request()->user()?->isAdmin()
+                ? PrintAgent::wartend()->latest('id')->get()->map->verwaltung()->values()
+                : [],
+            'agent_download' => config('etiketten.agent_download'),
         ]);
+    }
+
+    // ─── Druck-Agents (Kopplung) ────────────────────────────────────────
+
+    /** Alle Agents für die Verwaltung: wartende, zugelassene, abgelehnte. */
+    public function agents()
+    {
+        return $this->success(PrintAgent::orderByRaw('zugelassen_am is not null')->latest('id')->get()->map->verwaltung()->values());
+    }
+
+    public function zulassen(Request $request, int $id)
+    {
+        $agent = PrintAgent::findOrFail($id);
+        $agent->forceFill(['zugelassen_am' => now(), 'zugelassen_von' => $request->user()->id, 'abgelehnt_am' => null])->save();
+
+        return $this->success($agent->verwaltung(), "Drucker «{$agent->name}» zugelassen");
+    }
+
+    /** Ablehnen: Der Eintrag bleibt, damit dieselbe exe nicht wieder als neu erscheint. */
+    public function ablehnen(int $id)
+    {
+        $agent = PrintAgent::findOrFail($id);
+        $agent->forceFill(['abgelehnt_am' => now(), 'zugelassen_am' => null, 'zugelassen_von' => null])->save();
+
+        return $this->success($agent->verwaltung(), "Drucker «{$agent->name}» abgelehnt");
+    }
+
+    /** Entfernen: Das Token ist ungültig; die exe muss sich neu koppeln. */
+    public function agentEntfernen(int $id)
+    {
+        $agent = PrintAgent::findOrFail($id);
+        $agent->delete();
+
+        return $this->success([], "Drucker «{$agent->name}» entfernt");
+    }
+
+    /** Eingelegtes Band einstellen, falls der Treiber es nicht meldet (leer = nicht eingestellt). */
+    public function bandEinstellen(Request $request, int $id)
+    {
+        $p = $request->validate(['bandbreite' => ['nullable', 'integer', Rule::in(Vorlagen::bandbreiten())]]);
+        $agent = PrintAgent::zugelassen()->findOrFail($id);
+        $agent->update(['bandbreite_eingestellt' => $p['bandbreite'] ?? null]);
+
+        return $this->success(PrintAgent::statusDaten(), $agent->bandbreite_eingestellt
+            ? "Eingelegtes Band: {$agent->bandbreite_eingestellt} mm"
+            : 'Eingelegtes Band zurückgesetzt');
     }
 
     /** Die eigene Druckliste mit Kennung und Name je Eintrag. */

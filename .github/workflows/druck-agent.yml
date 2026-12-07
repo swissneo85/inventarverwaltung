@@ -1,0 +1,87 @@
+name: Druck-Agent (exe)
+
+# Baut print-agent/ als einzelne druck-agent.exe (PyInstaller, Windows 64-bit).
+# - Push auf einen Branch mit Änderungen in print-agent/: bauen und testen, exe als Artefakt.
+# - Tag druck-agent-vX.Y.Z (muss VERSION in print-agent/agent.py entsprechen): zusätzlich
+#   GitHub-Release mit druck-agent.exe. Download immer über
+#   https://github.com/swissneo85/inventarverwaltung/releases/latest/download/druck-agent.exe
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['print-agent/**', '.github/workflows/druck-agent.yml']
+    tags: ['druck-agent-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # Release anlegen
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: print-agent
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Python 3.12 (64-bit) einrichten
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Abhängigkeiten
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Version
+        id: version
+        run: |
+          $v = python -c "import agent; print(agent.VERSION)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "druck-agent-v$v") {
+            Write-Error "Tag $env:GITHUB_REF_NAME passt nicht zu VERSION $v in agent.py"; exit 1
+          }
+
+      - name: Tests (Logik, unter Windows mit DPAPI)
+        run: python -m unittest discover -s tests -v
+
+      - name: Autostart über die Aufgabenplanung (einrichten und wieder entfernen)
+        run: |
+          python -c "import autostart, pathlib; print(autostart.einrichten(pathlib.Path(r'C:\Windows\notepad.exe')))" | Tee-Object -Variable art
+          if ("$art" -notmatch 'Aufgabenplanung') { Write-Error "Aufgabenplanung ging nicht: $art"; exit 1 }
+          schtasks /Query /TN "Inventar Druck-Agent" /V /FO LIST | Select-String 'Aufgabe|Task To Run|Logon'
+          python -c "import autostart; autostart.entfernen()"
+
+      - name: exe bauen
+        run: |
+          python icon_erzeugen.py druck-agent.ico
+          pyinstaller --onefile --noconsole --name druck-agent --icon druck-agent.ico `
+            --hidden-import pystray._win32 --hidden-import win32timezone `
+            --hidden-import druckweg_gdi --hidden-import druckweg_bpac --hidden-import tray --hidden-import autostart --hidden-import drucker_suche `
+            agent.py
+          Get-Item dist\druck-agent.exe | Format-List Name, Length
+
+      - name: Selbsttest der exe (alle Module ladbar)
+        run: |
+          $p = Start-Process -FilePath dist\druck-agent.exe -ArgumentList '--selbsttest', "$PWD\selbsttest.txt" -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path selbsttest.txt)) { Write-Error "Selbsttest fehlgeschlagen (Exit $($p.ExitCode))"; exit 1 }
+          Get-Content selbsttest.txt
+
+      - name: exe als Artefakt
+        uses: actions/upload-artifact@v4
+        with:
+          name: druck-agent-${{ steps.version.outputs.version }}
+          path: print-agent/dist/druck-agent.exe
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME dist\druck-agent.exe `
+            --title "Druck-Agent ${{ steps.version.outputs.version }}" `
+            --notes "druck-agent.exe laden und starten, dann im Inventar unter Druckliste zulassen. Anleitung: print-agent/README.md" `
+            --latest
