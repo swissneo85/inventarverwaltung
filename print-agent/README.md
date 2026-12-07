@@ -218,7 +218,7 @@ Falls b-PAC nicht geht:
 | Meldung | Ursache / Lösung |
 |---|---|
 | `Server lehnt ab (401)` | Token in `config.ini` passt nicht zu `PRINT_AGENT_TOKEN` auf der VM |
-| `Server lehnt ab (403)` | Zugriff nur aus dem LAN; IP des PCs nicht in `PRINT_AGENT_ALLOWED_IPS` |
+| `Server lehnt ab (403)` | Nur direkte Anfragen aus dem LAN: `url` muss `http://192.168.10.7:8080` sein (nicht die öffentliche Domain), PC-IP in `PRINT_AGENT_ALLOWED_IPS`, kein Proxy dazwischen. Der Grund steht im Log |
 | `Server lehnt ab (503)` | `PRINT_AGENT_TOKEN` auf der VM nicht gesetzt |
 | `Server nicht erreichbar` | VM aus / URL falsch; der Agent versucht es automatisch weiter |
 | `b-PAC nicht verfügbar` | b-PAC fehlt oder 32-bit statt 64-bit (Schritt 3) |

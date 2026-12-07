@@ -33,6 +33,8 @@ services:
       # Leer = Agent-API aus. Zugriff nur aus diesen Netzen (Komma-getrennt).
       - PRINT_AGENT_TOKEN=<HIER_TOKEN_EINTRAGEN>
       - PRINT_AGENT_ALLOWED_IPS=192.168.10.0/24,127.0.0.1
+      # Reverse-Proxy (NPM): Anfragen von dort an die Agent-API werden immer abgewiesen
+      - PRINT_AGENT_PROXY_IPS=192.168.10.5
       # Nach dem Testdruck justierbar (Standardwerte in backend/config/etiketten.php):
       # - ETIKETT_HOEHE_12=70
       # - ETIKETT_RUHEZONE_12=1

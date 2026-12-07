@@ -20,7 +20,10 @@ class PrintAgentApiTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['etiketten.agent_token' => self::TOKEN]);
+        config([
+            'etiketten.agent_token' => self::TOKEN,
+            'app.url' => 'https://inventar.example.ch',
+        ]);
     }
 
     /** POST an die Agent-API mit Token und Agent-Namen. */
@@ -61,6 +64,66 @@ class PrintAgentApiTest extends TestCase
 
         $this->withServerVariables(['REMOTE_ADDR' => '192.168.10.50']);
         $this->agent('heartbeat')->assertOk();
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    public static function proxyHeader(): array
+    {
+        return [
+            'X-Forwarded-For (NPM)' => ['X-Forwarded-For', '203.0.113.7'],
+            'X-Forwarded-For mit LAN-IP' => ['X-Forwarded-For', '192.168.10.20'],
+            'X-Real-IP' => ['X-Real-IP', '203.0.113.7'],
+            'Forwarded (RFC 7239)' => ['Forwarded', 'for=203.0.113.7;proto=https'],
+            'X-Forwarded-Proto' => ['X-Forwarded-Proto', 'https'],
+            'X-Forwarded-Host' => ['X-Forwarded-Host', '192.168.10.7:8080'],
+            'Via' => ['Via', '1.1 proxy'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('proxyHeader')]
+    public function test_anfragen_ueber_einen_proxy_werden_abgewiesen(string $header, string $wert): void
+    {
+        // Direkt aus dem LAN und mit gültigem Token – nur der Proxy-Header ist dabei
+        $this->withServerVariables(['REMOTE_ADDR' => '192.168.10.20'])
+            ->withHeaders([$header => $wert]);
+
+        $this->agent('heartbeat')->assertForbidden()->assertJsonPath('message', "Nur direkte Anfragen aus dem LAN (Header {$header}).");
+        $this->agent('jobs/claim')->assertForbidden();
+        $this->assertSame(0, PrintAgent::count());
+    }
+
+    public function test_anfrage_vom_reverse_proxy_selbst_wird_abgewiesen(): void
+    {
+        // NPM (192.168.10.5) liegt im LAN-Bereich, zählt aber nie als direkte Anfrage
+        $this->withServerVariables(['REMOTE_ADDR' => '192.168.10.5']);
+
+        $this->agent('heartbeat')->assertForbidden()->assertJsonPath('message', 'Nur direkte Anfragen aus dem LAN (Anfrage vom Reverse-Proxy).');
+    }
+
+    public function test_oeffentliche_hostnamen_werden_abgewiesen(): void
+    {
+        $this->withServerVariables(['REMOTE_ADDR' => '192.168.10.20'])->withToken(self::TOKEN);
+        $post = fn (string $basis) => $this->postJson("{$basis}/api/print-agent/heartbeat", ['name' => 'PC-Test']);
+
+        // Öffentliche App-Domain (auch mit Port, andere Schreibweise)
+        $post('http://inventar.example.ch')->assertForbidden()
+            ->assertJsonPath('message', 'Nur direkte Anfragen aus dem LAN (öffentlicher Hostname).');
+        $post('http://INVENTAR.example.ch:443')->assertForbidden();
+
+        // MCP-Host: dort gibt es /api gar nicht (McpHost), der Agent-Schutz käme danach
+        $post(rtrim((string) config('mcp.url'), '/'))->assertNotFound();
+
+        // Direkt an die IP der VM: ok
+        $post('http://192.168.10.7:8080')->assertOk();
+        $this->assertSame(1, PrintAgent::count());
+    }
+
+    public function test_allowlist_prueft_die_echte_verbindungs_ip(): void
+    {
+        // Laravel vertraut dem NPM und nähme sonst die IP aus X-Forwarded-For; das darf nicht reichen
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.7']);
+
+        $this->agent('heartbeat')->assertForbidden()->assertJsonPath('message', 'Zugriff nur aus dem lokalen Netz.');
     }
 
     public function test_heartbeat_speichert_band_und_status(): void
