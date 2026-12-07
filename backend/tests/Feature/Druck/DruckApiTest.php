@@ -25,7 +25,7 @@ class DruckApiTest extends TestCase
     public function test_status_zeigt_agent_online_und_band(): void
     {
         $this->actingAsRole('viewer');
-        PrintAgent::create(['name' => 'PC', 'last_seen_at' => now(), 'bandbreite' => 12, 'version' => '1.0.0']);
+        PrintAgent::create(['name' => 'PC', 'zugelassen_am' => now(), 'last_seen_at' => now(), 'bandbreite' => 12, 'version' => '1.0.0']);
 
         $this->getJson('/api/print/status')->assertOk()
             ->assertJsonPath('data.agent.online', true)
@@ -37,7 +37,7 @@ class DruckApiTest extends TestCase
     public function test_agent_mit_altem_heartbeat_ist_offline(): void
     {
         $this->actingAsRole('viewer');
-        PrintAgent::create(['name' => 'PC', 'last_seen_at' => now()->subMinutes(5), 'bandbreite' => 24]);
+        PrintAgent::create(['name' => 'PC', 'zugelassen_am' => now(), 'last_seen_at' => now()->subMinutes(5), 'bandbreite' => 24]);
 
         $this->getJson('/api/print/status')->assertJsonPath('data.agent.online', false);
     }
@@ -153,7 +153,7 @@ class DruckApiTest extends TestCase
         $user = $this->actingAsRole('editor');
         $item = Item::factory()->create();
         PrintListItem::create(['user_id' => $user->id, 'art' => 'item', 'ziel_id' => $item->id]);
-        PrintAgent::create(['name' => 'PC', 'last_seen_at' => now(), 'bandbreite' => 24]);
+        PrintAgent::create(['name' => 'PC', 'zugelassen_am' => now(), 'last_seen_at' => now(), 'bandbreite' => 24]);
 
         $this->postJson('/api/print/jobs', ['vorlage' => 'nur_qr', 'bandbreite' => 24, 'eintraege' => [['art' => 'item', 'id' => $item->id]]])
             ->assertCreated()

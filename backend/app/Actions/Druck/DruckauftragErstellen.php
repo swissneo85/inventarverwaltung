@@ -50,7 +50,7 @@ class DruckauftragErstellen
      * (Beschriftung «RZ 0» usw.), danach «Nur QR» mit der eingestellten Ruhezone,
      * um die Zentrierung und die Rand-Korrektur des Agents zu prüfen.
      */
-    public function teststreifen(User $user, int $bandbreite, string $kennung = 'I145'): PrintJob
+    public function teststreifen(?User $user, int $bandbreite, string $kennung = 'I145', string $quelle = 'web'): PrintJob
     {
         EtikettenRendern::pruefen(Vorlagen::QR_KENNUNG, $bandbreite, 1);
         $inhalt = new Etikettinhalt(strtoupper($kennung));
@@ -61,11 +61,11 @@ class DruckauftragErstellen
         }
         $etiketten[] = [$this->renderer->render($inhalt, Vorlagen::NUR_QR, $bandbreite), null, null, null];
 
-        return $this->speichern($user, 'web', $bandbreite, 'test', 'kette', $etiketten);
+        return $this->speichern($user, $quelle, $bandbreite, 'test', 'kette', $etiketten);
     }
 
     /** @param  list<array{0: GerendertesEtikett, 1: ?string, 2: ?int, 3: ?string}>  $etiketten */
-    private function speichern(User $user, string $quelle, int $bandbreite, string $vorlage, string $schnitt, array $etiketten): PrintJob
+    private function speichern(?User $user, string $quelle, int $bandbreite, string $vorlage, string $schnitt, array $etiketten): PrintJob
     {
         return DB::transaction(function () use ($user, $quelle, $bandbreite, $vorlage, $schnitt, $etiketten) {
             $auftrag = PrintJob::create([
@@ -73,7 +73,7 @@ class DruckauftragErstellen
                 'bandbreite' => $bandbreite,
                 'vorlage' => $vorlage,
                 'schnitt' => $schnitt,
-                'user_id' => $user->id,
+                'user_id' => $user?->id,
             ]);
 
             foreach ($etiketten as $pos => [$etikett, $art, $zielId, $override]) {

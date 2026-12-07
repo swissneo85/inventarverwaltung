@@ -73,8 +73,9 @@ return [
     // Erledigte und fehlgeschlagene Aufträge (mit PNGs) nach so vielen Tagen löschen
     'aufbewahrung_tage' => 30,
 
-    // Agent-API (Phase 2)
-    'agent_token' => env('PRINT_AGENT_TOKEN'),
+    // Agent-API: nur direkt aus dem LAN (Token pro Agent über die Kopplung, siehe PrintAgent)
+    // Download der druck-agent.exe (GitHub-Release), wird in der Web-App verlinkt
+    'agent_download' => env('PRINT_AGENT_DOWNLOAD', 'https://github.com/swissneo85/inventarverwaltung/releases/latest/download/druck-agent.exe'),
     'agent_erlaubte_ips' => array_filter(array_map('trim', explode(',', (string) env('PRINT_AGENT_ALLOWED_IPS', '192.168.10.0/24,127.0.0.1')))),
     // Reverse-Proxy (Nginx Proxy Manager): Anfragen von dort sind nie direkt und werden abgewiesen
     'agent_proxy_ips' => array_filter(array_map('trim', explode(',', (string) env('PRINT_AGENT_PROXY_IPS', '192.168.10.5')))),

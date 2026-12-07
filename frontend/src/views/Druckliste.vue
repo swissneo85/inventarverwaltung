@@ -20,7 +20,7 @@
           </select>
         </label>
       </div>
-      <DruckerStatus :bandbreite="bandbreite" />
+      <DruckerStatus :bandbreite="bandbreite" verwaltung />
     </div>
 
     <div v-if="laedt" class="card leer">Wird geladen…</div>
@@ -109,6 +109,8 @@
         <button type="button" class="btn btn-secondary" @click="teststreifen">Teststreifen drucken</button>
       </div>
     </details>
+
+    <AgentVerwaltung v-if="auth.isAdmin" :download="status?.agent_download || ''" />
   </div>
 </template>
 
@@ -119,10 +121,13 @@ import { useToast } from 'vue-toastification'
 import api from '@/services/api'
 import { useDruck, VORLAGEN } from '@/composables/useDruck'
 import DruckerStatus from '@/components/DruckerStatus.vue'
+import AgentVerwaltung from '@/components/AgentVerwaltung.vue'
+import { useAuthStore } from '@/stores/auth'
 
 const STATUS = { pending: 'wartet', printing: 'druckt', done: 'gedruckt', failed: 'Fehler' }
 
 const toast = useToast()
+const auth = useAuthStore()
 const { status, ladeStatus, drucken, gemerkteVorlage, standardBandbreite, merken } = useDruck()
 
 const eintraege = ref([])

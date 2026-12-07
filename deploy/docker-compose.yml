@@ -29,9 +29,8 @@ services:
       - QUEUE_CONNECTION=sync
       - LOG_CHANNEL=errorlog
       - LOG_LEVEL=warning
-      # Etikettendruck: Token für den Druck-Agent auf dem PC (print-agent/), echter Wert nur auf der VM.
-      # Leer = Agent-API aus. Zugriff nur aus diesen Netzen (Komma-getrennt).
-      - PRINT_AGENT_TOKEN=<HIER_TOKEN_EINTRAGEN>
+      # Etikettendruck: Druck-Agent (druck-agent.exe) koppelt sich selbst, Zulassen in der Web-App.
+      # Agent-API nur direkt aus diesen Netzen (Komma-getrennt).
       - PRINT_AGENT_ALLOWED_IPS=192.168.10.0/24,127.0.0.1
       # Reverse-Proxy (NPM): Anfragen von dort an die Agent-API werden immer abgewiesen
       - PRINT_AGENT_PROXY_IPS=192.168.10.5

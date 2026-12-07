@@ -15,15 +15,17 @@ use Tests\TestCase;
 
 class PrintAgentApiTest extends TestCase
 {
-    private const TOKEN = 'test-token-123';
+    private const TOKEN = 'test-token-0123456789-0123456789-abcdef';
+
+    private PrintAgent $pc;
 
     protected function setUp(): void
     {
         parent::setUp();
-        config([
-            'etiketten.agent_token' => self::TOKEN,
-            'app.url' => 'https://inventar.example.ch',
-        ]);
+        config(['app.url' => 'https://inventar.example.ch']);
+
+        // Zugelassener Agent mit eigenem Token (Kopplung siehe PrintAgentKopplungTest)
+        $this->pc = PrintAgent::create(['name' => 'PC-Test', 'token_hash' => PrintAgent::hash(self::TOKEN), 'zugelassen_am' => now()]);
     }
 
     /** POST an die Agent-API mit Token und Agent-Namen. */
@@ -46,15 +48,8 @@ class PrintAgentApiTest extends TestCase
     public function test_ohne_oder_mit_falschem_token_abgelehnt(): void
     {
         $this->agent('heartbeat', token: '')->assertUnauthorized();
-        $this->agent('heartbeat', token: 'falsch')->assertUnauthorized();
-        $this->assertSame(0, PrintAgent::count());
-    }
-
-    public function test_ohne_konfiguriertes_token_ist_die_api_aus(): void
-    {
-        config(['etiketten.agent_token' => null]);
-
-        $this->agent('heartbeat', token: '')->assertStatus(503);
+        $this->agent('heartbeat', token: 'falsch')->assertUnauthorized()->assertJsonPath('kopplung', 'unbekannt');
+        $this->assertNull($this->pc->fresh()->last_seen_at);
     }
 
     public function test_nur_aus_dem_lan(): void
@@ -89,7 +84,7 @@ class PrintAgentApiTest extends TestCase
 
         $this->agent('heartbeat')->assertForbidden()->assertJsonPath('message', "Nur direkte Anfragen aus dem LAN (Header {$header}).");
         $this->agent('jobs/claim')->assertForbidden();
-        $this->assertSame(0, PrintAgent::count());
+        $this->assertNull($this->pc->fresh()->last_seen_at);
     }
 
     public function test_anfrage_vom_reverse_proxy_selbst_wird_abgewiesen(): void
@@ -115,7 +110,7 @@ class PrintAgentApiTest extends TestCase
 
         // Direkt an die IP der VM: ok
         $post('http://192.168.10.7:8080')->assertOk();
-        $this->assertSame(1, PrintAgent::count());
+        $this->assertNotNull($this->pc->fresh()->last_seen_at);
     }
 
     public function test_allowlist_prueft_die_echte_verbindungs_ip(): void

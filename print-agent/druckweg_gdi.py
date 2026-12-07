@@ -11,7 +11,7 @@ des Treibers eingestellt werden. Der Agent übernimmt die Standard-Einstellungen
 und ändert nur Ausrichtung und Papierlänge. Achtung: Diese Standards gelten auch für den
 P-touch Editor.
 
-Bandbreite und Bandart kann der Treiber nicht melden → [drucker] bandbreite in der Konfig.
+Bandbreite kann der Treiber nicht melden → in der Web-App (Druckliste) einstellen oder [drucker] bandbreite.
 """
 
 import ctypes
