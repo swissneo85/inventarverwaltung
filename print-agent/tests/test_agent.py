@@ -317,9 +317,9 @@ class RasterTest(unittest.TestCase):
         self.assertEqual(bytes(16), z[0])
         # 18 mm: bedruckbar ab Punkt 8 → oberste Bildzeile = Punkt 8, unterste = Punkt 119
         self.assertEqual(0x80, z[1][1])
-        self.assertEqual(0x80 >> 7, z[2][14])
+        self.assertEqual(0x01, z[2][14])
 
-        # 12 mm: 70 Punkte ab Punkt 29, ein kleineres Bild wird zentriert
+        # 12 mm: 70 Punkte ab Punkt 29
         z12 = rasterzeilen(self.bild(hoehe=70), 12)
         self.assertEqual(0x80 >> 5, z12[1][3])  # Punkt 29
         with self.assertRaises(DruckFehler):
@@ -329,27 +329,27 @@ class RasterTest(unittest.TestCase):
         from druckweg_raster import befehle
 
         d = befehle([self.bild(), self.bild(), self.bild()], 18, "kette", 14)
-        self.assertTrue(d.startswith(bytes(100) + b"@ia"))
-        self.assertEqual(3, d.count(b"iz"))
-        self.assertEqual(3, d.count(b"iK"))  # Halbschnitt + kein Kettendruck
-        self.assertEqual(3, d.count(b"iM@"))  # Auto-Schnitt
-        self.assertEqual(3, d.count(b"id "))  # 14 Punkte Rand
-        self.assertTrue(d.endswith(b""))  # letztes Etikett: drucken mit Auswurf
-        self.assertEqual(2, d.count(b"Z"))  # davor: weiteres Etikett folgt
+        self.assertTrue(d.startswith(bytes(100) + b"\x1b@\x1bia\x01"))
+        self.assertEqual(3, d.count(b"\x1biz"))
+        self.assertEqual(3, d.count(b"\x1biK\x0c"))  # Halbschnitt + kein Kettendruck
+        self.assertEqual(3, d.count(b"\x1biM\x40"))  # Auto-Schnitt
+        self.assertEqual(3, d.count(b"\x1bid\x0e\x00"))  # 14 Punkte Rand
+        self.assertTrue(d.endswith(b"\x1a"))  # letztes Etikett: drucken mit Auswurf
+        self.assertEqual(2, d.count(b"Z\x0c"))  # davor: weiteres Etikett folgt
         # Druckinformation: Breite 18 mm, 5 Rasterzeilen, erste Seite 0, danach 1
-        i = d.index(b"iz")
+        i = d.index(b"\x1biz")
         self.assertEqual(bytes([0x84, 0, 18, 0, 5, 0, 0, 0, 0, 0]), d[i + 3:i + 13])
-        j = d.index(b"iz", i + 1)
+        j = d.index(b"\x1biz", i + 1)
         self.assertEqual(1, d[j + 11])
-        # Leere Spalten als «Z», gefüllte als «G» mit 17 Bytes (PackBits-Kopf + 16)
-        self.assertIn(b"G ", d)
+        # Gefüllte Spalten als «G» mit 17 Bytes (PackBits-Kopf + 16), leere als «Z»
+        self.assertIn(b"G\x11\x00\x0f", d)
 
     def test_einzeln_ohne_halbschnitt(self):
         from druckweg_raster import befehle
 
         d = befehle([self.bild(), self.bild()], 18, "einzeln")
-        self.assertEqual(2, d.count(b"iK"))
-        self.assertNotIn(b"iK", d)
+        self.assertEqual(2, d.count(b"\x1biK\x08"))
+        self.assertNotIn(b"\x1biK\x0c", d)
 
     def test_falsches_band_wird_abgewiesen(self):
         from druckweg_raster import befehle
@@ -358,7 +358,6 @@ class RasterTest(unittest.TestCase):
             befehle([self.bild()], 15)
         with self.assertRaises(DruckFehler):
             befehle([], 18)
-
 
 if __name__ == "__main__":
     unittest.main()
