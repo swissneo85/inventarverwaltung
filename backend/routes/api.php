@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\LoginLogController;
 use App\Http\Controllers\Api\McpLogController;
 use App\Http\Controllers\Api\SearchController;
 use App\Http\Controllers\Api\DashboardController;
+use App\Http\Controllers\Api\DruckController;
 use App\Http\Controllers\Api\ImageController;
 use App\Http\Controllers\Api\ItemDocumentController;
 use App\Http\Controllers\Api\UserCategoryPermissionController;
@@ -111,6 +112,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/categories/{id}', [CategoryController::class, 'show']);
     Route::get('/categories/{id}/items', [CategoryController::class, 'items']);
 
+    // Etikettendruck: Status des Druck-Agents und letzte Aufträge
+    Route::get('/print/status', [DruckController::class, 'status']);
+
     // ─── SCHREIBEN — admin + editor ────────────────────────────────────
     Route::middleware('role:admin,editor')->group(function () {
 
@@ -153,6 +157,16 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/categories', [CategoryController::class, 'store']);
         Route::put('/categories/{id}', [CategoryController::class, 'update']);
         Route::patch('/categories/{id}', [CategoryController::class, 'update']);
+
+        // Etikettendruck: persönliche Druckliste, Vorschau, Aufträge
+        Route::get('/print/list', [DruckController::class, 'liste']);
+        Route::post('/print/list', [DruckController::class, 'hinzufuegen']);
+        Route::delete('/print/list', [DruckController::class, 'leeren']);
+        Route::patch('/print/list/{id}', [DruckController::class, 'aendern'])->whereNumber('id');
+        Route::delete('/print/list/{id}', [DruckController::class, 'entfernen'])->whereNumber('id');
+        Route::post('/print/preview', [DruckController::class, 'vorschau']);
+        Route::post('/print/jobs', [DruckController::class, 'drucken']);
+        Route::post('/print/test', [DruckController::class, 'teststreifen']);
     });
 
     // ─── LÖSCHEN + ADMIN-BEREICH — nur admin ───────────────────────────

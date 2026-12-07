@@ -35,3 +35,13 @@ Artisan::command('mcp-logs:prune', function () {
 })->purpose('Alte Einträge im MCP-Protokoll löschen');
 
 Schedule::command('mcp-logs:prune')->daily()->at('04:45');
+
+// Etikettendruck: erledigte und fehlgeschlagene Aufträge (mit ihren PNGs) nach 30 Tagen löschen
+Artisan::command('druckauftraege:prune', function () {
+    $anzahl = \App\Models\PrintJob::whereIn('status', [\App\Models\PrintJob::DONE, \App\Models\PrintJob::FAILED])
+        ->where('updated_at', '<', now()->subDays(config('etiketten.aufbewahrung_tage')))
+        ->delete();
+    $this->info("{$anzahl} alte Druckaufträge gelöscht.");
+})->purpose('Alte Druckaufträge löschen');
+
+Schedule::command('druckauftraege:prune')->daily()->at('04:50');
