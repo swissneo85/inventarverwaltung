@@ -2,6 +2,8 @@
   <div class="items-page">
     <div class="page-header">
       <h1>Gegenstände</h1>
+      <div class="header-buttons">
+      <AuswahlLeiste v-if="canEdit" :auswahl="auswahl" art="item" :liste="items" />
       <button v-if="canEdit" class="btn btn-primary" @click="$router.push({ name: 'ItemCreate' })">
         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -9,6 +11,7 @@
         </svg>
         Neuer Gegenstand
       </button>
+      </div>
     </div>
     
     <!-- Filters -->
@@ -144,17 +147,19 @@
     </div>
     
     <!-- List View -->
-    <div v-else-if="viewMode === 'list'" class="items-list-card">
-      <ItemCard v-for="item in items" :key="item.id" :item="item" />
+    <div v-else-if="viewMode === 'list'" class="items-list-card" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
+      <ItemCard v-for="item in items" :key="item.id" :item="item" :data-auswahl-id="item.id" :class="{ ausgewaehlt: auswahl.hat(item.id) }" />
     </div>
 
     <!-- Gallery View -->
-    <div v-else-if="viewMode === 'gallery'" class="items-gallery">
+    <div v-else-if="viewMode === 'gallery'" class="items-gallery" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
       <router-link
         v-for="item in items"
         :key="item.id"
         :to="`/items/${item.id}`"
         class="gallery-card"
+        :data-auswahl-id="item.id"
+        :class="{ ausgewaehlt: auswahl.hat(item.id) }"
       >
         <div class="gallery-img-wrap" :style="item.cover_image ? { background: colorMap[item.cover_image.url] || '#f3f4f6' } : {}">
           <img v-if="item.cover_image" :src="item.cover_image.url" :alt="item.name" class="gallery-img">
@@ -181,7 +186,7 @@
     </div>
 
     <!-- Table View -->
-    <div v-else class="table-card">
+    <div v-else class="table-card" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
       <!-- Desktop table -->
       <div class="table-container">
         <table class="table">
@@ -198,7 +203,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in items" :key="item.id" class="table-row">
+            <tr v-for="item in items" :key="item.id" class="table-row" :data-auswahl-id="item.id" :class="{ ausgewaehlt: auswahl.hat(item.id) }">
               <td class="td-thumb">
                 <div class="row-thumb">
                   <img v-if="item.cover_image" :src="item.cover_image.url" :alt="item.name" class="row-thumb-img">
@@ -251,6 +256,8 @@
           :key="'ms-' + item.id"
           :to="`/items/${item.id}`"
           class="mobile-row"
+          :data-auswahl-id="item.id"
+          :class="{ ausgewaehlt: auswahl.hat(item.id) }"
         >
           <div class="mobile-row-thumb">
             <img v-if="item.cover_image" :src="item.cover_image.url" :alt="item.name" class="row-thumb-img">
@@ -304,6 +311,8 @@ import { useRoute, useRouter } from 'vue-router'
 import api from '@/services/api'
 import ItemCard from '@/components/ItemCard.vue'
 import MultiSelectFilter from '@/components/MultiSelectFilter.vue'
+import AuswahlLeiste from '@/components/AuswahlLeiste.vue'
+import { useAuswahl } from '@/composables/useAuswahl'
 import { debounce } from 'lodash'
 import { useAuthStore } from '@/stores/auth'
 import { extractImageColor } from '@/composables/useImageColor'
@@ -314,6 +323,7 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const canEdit = computed(() => authStore.isEditor)
+const auswahl = useAuswahl()
 
 const items = ref([])
 const categories = ref([])
@@ -350,6 +360,7 @@ const quick = ref({
   no_category: false,
   no_photo: false,
   warranty_expiring: false,
+  no_label: false,
 })
 
 const counts = ref({
@@ -357,6 +368,7 @@ const counts = ref({
   no_category_count: 0,
   no_photo_count: 0,
   warranty_expiring_count: 0,
+  no_label_count: 0,
 })
 
 const quickChips = [
@@ -364,6 +376,7 @@ const quickChips = [
   { key: 'no_category', label: 'Ohne Kategorie', countKey: 'no_category_count' },
   { key: 'no_photo', label: 'Ohne Foto', countKey: 'no_photo_count' },
   { key: 'warranty_expiring', label: 'Garantie läuft ab', countKey: 'warranty_expiring_count' },
+  { key: 'no_label', label: 'Ohne Etikett', countKey: 'no_label_count' },
 ]
 
 const STATUS_LABELS = {
@@ -445,7 +458,7 @@ function resetAll() {
   categoryIds.value = []
   ownerIds.value = []
   statusIds.value = ['aktiv']
-  quick.value = { inbox: false, no_category: false, no_photo: false, warranty_expiring: false }
+  quick.value = { inbox: false, no_category: false, no_photo: false, warranty_expiring: false, no_label: false }
   showAccessories.value = false
   applyFilters()
 }
@@ -483,6 +496,7 @@ function hydrateFromQuery() {
     no_category: quickList.includes('no_category'),
     no_photo: quickList.includes('no_photo'),
     warranty_expiring: quickList.includes('warranty_expiring'),
+    no_label: quickList.includes('no_label'),
   }
   showAccessories.value = q.accessories === '1'
 }
@@ -566,6 +580,7 @@ async function fetchItems() {
       no_category: quick.value.no_category || undefined,
       no_photo: quick.value.no_photo || undefined,
       warranty_expiring: quick.value.warranty_expiring || undefined,
+      no_label: quick.value.no_label || undefined,
       page: pagination.value.current_page,
       per_page: pagination.value.per_page,
     }

@@ -2,12 +2,18 @@
   <div class="rooms-page">
     <div class="page-header">
       <h1>Räume</h1>
+      <div class="header-buttons">
+      <button type="button" class="filter-toggle" :class="{ active: ohneEtikett }" @click="ohneEtikett = !ohneEtikett; fetchRooms()">
+        Ohne Etikett
+      </button>
+      <AuswahlLeiste v-if="canEdit" :auswahl="auswahl" art="room" :liste="rooms" />
       <button v-if="canEdit" class="btn btn-primary" @click="$router.push({ name: 'RoomCreate' })">
         <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line>
         </svg>
         Neuer Raum
       </button>
+      </div>
     </div>
 
     <div v-if="loading" class="loading-state">
@@ -42,8 +48,8 @@
       </div>
 
       <!-- List View -->
-      <div v-if="viewMode === 'list'" class="list-view">
-        <div v-for="room in rooms" :key="room.id" class="list-card" :class="{ 'is-empty': isEmpty(room) }" @click="$router.push(`/rooms/${room.id}`)" style="cursor:pointer">
+      <div v-if="viewMode === 'list'" class="list-view" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
+        <div v-for="room in rooms" :key="room.id" class="list-card" :data-auswahl-id="room.id" :class="{ 'is-empty': isEmpty(room), ausgewaehlt: auswahl.hat(room.id) }" @click="$router.push(`/rooms/${room.id}`)" style="cursor:pointer">
           <router-link :to="`/rooms/${room.id}`" class="list-thumb" @click.stop>
             <img v-if="room.image_url" :src="room.image_url" :alt="room.name" class="thumb-img">
             <span v-else class="thumb-id">R{{ room.id }}</span>
@@ -85,8 +91,8 @@
       </div>
 
       <!-- Gallery View -->
-      <div v-else-if="viewMode === 'gallery'" class="gallery-view">
-        <router-link v-for="room in rooms" :key="room.id" :to="`/rooms/${room.id}`" class="gallery-card" :class="{ 'is-empty': isEmpty(room) }">
+      <div v-else-if="viewMode === 'gallery'" class="gallery-view" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
+        <router-link v-for="room in rooms" :key="room.id" :to="`/rooms/${room.id}`" class="gallery-card" :data-auswahl-id="room.id" :class="{ 'is-empty': isEmpty(room), ausgewaehlt: auswahl.hat(room.id) }">
           <div class="gallery-img-wrap" :style="room.cover_image ? { background: colorMap[room.cover_image.url] || '#f3f4f6' } : {}">
             <img v-if="room.cover_image" :src="room.cover_image.url" :alt="room.name" class="gallery-img">
             <div v-else class="gallery-placeholder room-placeholder">
@@ -110,7 +116,7 @@
       </div>
 
       <!-- Table View -->
-      <div v-else class="table-card">
+      <div v-else class="table-card" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
         <div class="table-container">
           <table class="table">
             <thead>
@@ -124,7 +130,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="room in rooms" :key="room.id" class="table-row" :class="{ 'is-empty': isEmpty(room) }">
+              <tr v-for="room in rooms" :key="room.id" class="table-row" :data-auswahl-id="room.id" :class="{ 'is-empty': isEmpty(room), ausgewaehlt: auswahl.hat(room.id) }">
                 <td class="td-thumb">
                   <div class="row-thumb">
                     <img v-if="room.cover_image" :src="room.cover_image.url" :alt="room.name" class="row-thumb-img">
@@ -171,6 +177,11 @@
       </div>
     </template>
 
+    <div v-else-if="ohneEtikett" class="empty-state">
+      <h3>Alle Räume haben ein Etikett</h3>
+      <button class="btn btn-secondary" @click="ohneEtikett = false; fetchRooms()">Alle Räume zeigen</button>
+    </div>
+
     <div v-else class="empty-state">
       <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
@@ -202,12 +213,16 @@ import api from '@/services/api'
 import { useToast } from 'vue-toastification'
 import { useAuthStore } from '@/stores/auth'
 import { extractImageColor } from '@/composables/useImageColor'
+import AuswahlLeiste from '@/components/AuswahlLeiste.vue'
+import { useAuswahl } from '@/composables/useAuswahl'
 
 const toast = useToast()
 const router = useRouter()
 const authStore = useAuthStore()
 const canEdit = computed(() => authStore.isEditor)
 const canDelete = computed(() => authStore.isAdmin)
+const auswahl = useAuswahl()
+const ohneEtikett = ref(false)
 const rooms = ref([])
 const loading = ref(true)
 const colorMap = ref({})
@@ -231,7 +246,7 @@ onMounted(fetchRooms)
 async function fetchRooms() {
   loading.value = true
   try {
-    const res = await api.get('/rooms')
+    const res = await api.get('/rooms', { params: ohneEtikett.value ? { no_label: 1 } : {} })
     rooms.value = res.data.data
   } catch {
     toast.error('Fehler beim Laden der Räume')

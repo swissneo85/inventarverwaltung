@@ -3,6 +3,7 @@
     <div class="page-header">
       <h1>Boxen</h1>
       <div class="header-actions">
+        <AuswahlLeiste v-if="canEdit" :auswahl="auswahl" art="box" :liste="boxes" />
         <router-link to="/inbox" class="btn btn-secondary">Inbox</router-link>
         <router-link v-if="canEdit" to="/boxes/new" class="btn btn-primary">
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -22,6 +23,9 @@
           </svg>
           <input v-model="search" type="text" placeholder="Boxen suchen..." @input="handleSearch">
         </div>
+        <button type="button" class="filter-toggle" :class="{ active: ohneEtikett }" @click="ohneEtikett = !ohneEtikett; fetchBoxes()">
+          Ohne Etikett
+        </button>
       </div>
     </div>
 
@@ -57,8 +61,8 @@
       </div>
 
       <!-- List View -->
-      <div v-if="viewMode === 'list'" class="list-view">
-        <div v-for="box in boxes" :key="box.id" class="list-card" :class="{ 'is-empty': isEmpty(box) }" @click="$router.push(`/boxes/${box.id}`)" style="cursor:pointer">
+      <div v-if="viewMode === 'list'" class="list-view" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
+        <div v-for="box in boxes" :key="box.id" class="list-card" :data-auswahl-id="box.id" :class="{ 'is-empty': isEmpty(box), ausgewaehlt: auswahl.hat(box.id) }" @click="$router.push(`/boxes/${box.id}`)" style="cursor:pointer">
           <div class="list-thumb">
             <img v-if="box.image_url" :src="box.image_url" :alt="box.name" class="thumb-img">
             <span v-else class="thumb-id">B{{ box.id }}</span>
@@ -97,8 +101,8 @@
       </div>
 
       <!-- Gallery View -->
-      <div v-else-if="viewMode === 'gallery'" class="gallery-view">
-        <router-link v-for="box in boxes" :key="box.id" :to="`/boxes/${box.id}`" class="gallery-card" :class="{ 'is-empty': isEmpty(box) }">
+      <div v-else-if="viewMode === 'gallery'" class="gallery-view" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
+        <router-link v-for="box in boxes" :key="box.id" :to="`/boxes/${box.id}`" class="gallery-card" :data-auswahl-id="box.id" :class="{ 'is-empty': isEmpty(box), ausgewaehlt: auswahl.hat(box.id) }">
           <div class="gallery-img-wrap" :style="box.cover_image ? { background: colorMap[box.cover_image.url] || '#f3f4f6' } : {}">
             <img v-if="box.cover_image" :src="box.cover_image.url" :alt="box.name" class="gallery-img">
             <div v-else class="gallery-placeholder box-placeholder">
@@ -122,7 +126,7 @@
       </div>
 
       <!-- Table View -->
-      <div v-else class="table-card">
+      <div v-else class="table-card" :class="{ 'auswahl-modus': auswahl.aktiv.value }" @click.capture="auswahl.klick">
         <div class="table-container">
           <table class="table">
             <thead>
@@ -135,7 +139,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="box in boxes" :key="box.id" class="table-row" :class="{ 'is-empty': isEmpty(box) }">
+              <tr v-for="box in boxes" :key="box.id" class="table-row" :data-auswahl-id="box.id" :class="{ 'is-empty': isEmpty(box), ausgewaehlt: auswahl.hat(box.id) }">
                 <td class="td-thumb">
                   <div class="row-thumb">
                     <img v-if="box.cover_image" :src="box.cover_image.url" :alt="box.name" class="row-thumb-img">
@@ -216,11 +220,15 @@ import { useToast } from 'vue-toastification'
 import { debounce } from 'lodash'
 import { useAuthStore } from '@/stores/auth'
 import { extractImageColor } from '@/composables/useImageColor'
+import AuswahlLeiste from '@/components/AuswahlLeiste.vue'
+import { useAuswahl } from '@/composables/useAuswahl'
 
 const toast = useToast()
 const authStore = useAuthStore()
 const canEdit = computed(() => authStore.isEditor)
 const canDelete = computed(() => authStore.isAdmin)
+const auswahl = useAuswahl()
+const ohneEtikett = ref(false)
 const boxes = ref([])
 const loading = ref(true)
 const colorMap = ref({})
@@ -247,7 +255,11 @@ const handleSearch = debounce(fetchBoxes, 300)
 async function fetchBoxes() {
   loading.value = true
   try {
-    const params = { per_page: 500, ...(search.value ? { search: search.value } : {}) }
+    const params = {
+      per_page: 500,
+      ...(search.value ? { search: search.value } : {}),
+      ...(ohneEtikett.value ? { no_label: 1 } : {}),
+    }
     const res = await api.get('/boxes', { params })
     boxes.value = res.data.data?.data || res.data.data
   } catch {

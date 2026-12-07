@@ -71,3 +71,18 @@ ssh inventar "docker exec inventarverwaltung sqlite3 /app/data/database.sqlite '
 
 1. Code: `git revert` des fehlerhaften Commits auf `main`, pushen, `./deploy.sh`.
 2. Daten: Backup aus `data/backups/` zurückspielen oder Snapshot zurücksetzen. Beides nur nach Rücksprache mit Peter.
+
+## Etikettendruck
+
+Drucker: Brother PT-P710BT (P-touch Cube Plus) per USB an Peters Windows-PC, normaler Brother-Treiber (kein libusb/Zadig, sonst geht P-touch Editor kaputt). Die VM erreicht den Drucker nicht.
+
+**Architektur:** Warteschlange auf dem Server, Druck-Agent auf dem PC holt Aufträge per Polling ab (keine eingehenden Verbindungen zum PC).
+
+- **Rendering nur auf dem Server:** `App\Support\Etiketten\EtikettRenderer` erzeugt monochrome PNGs (1 Bit, 180 dpi) mit Imagick und `bacon/bacon-qr-code`. Schrift DejaVu Sans aus `backend/resources/fonts`. Der Agent druckt die PNGs nur 1:1, so ist die Vorschau gleich dem Druck.
+- **QR-Inhalt ist immer nur die Kennung** (`I145`, `B12`, `R4`), nie eine URL. Fehlerkorrektur M, kleinste Version, Module als ganze Pixel.
+- **Vorlagen** (`App\Support\Etiketten\Vorlagen`): `nur_qr`, `qr_kennung`, `qr_angaben`. Auf 12 mm fällt `qr_angaben` auf `qr_kennung` zurück. Die Länge richtet sich nach dem Inhalt, zu langer Text wird mit «…» gekürzt (nie kleiner als `min_schrift_px`).
+- **Konfiguration** `backend/config/etiketten.php`: Druckhöhe und Ruhezone pro Band (12/18/24 mm). Nach einem Testdruck ohne neuen Build justierbar über Umgebungsvariablen in der `docker-compose.yml` auf der VM (`ETIKETT_HOEHE_12`, `ETIKETT_RUHEZONE_12` usw.).
+- **Daten:** `print_list_items` (Druckliste pro Benutzer), `print_jobs` (pending → printing → done/failed, Quelle web/mcp), `print_job_items` (Reihenfolge, Kennung, PNG als base64), `print_agents` (Heartbeat, Band, Status). `etikett_gedruckt_am` bei `items`, `boxes`, `rooms` wird gesetzt, wenn ein Auftrag erledigt ist; Filter `no_label` («Ohne Etikett») in den Listen.
+- Die PNGs werden beim Anlegen des Auftrags gerendert (gedruckt wird, was die Vorschau zeigte). Erledigte und fehlgeschlagene Aufträge löscht `druckauftraege:prune` nach 30 Tagen.
+- **Web-API** (`DruckController`): `GET /api/print/status` für alle; Druckliste (`/api/print/list`), Vorschau (`/api/print/preview`), Auftrag (`/api/print/jobs`) und Teststreifen (`/api/print/test`) ab Editor.
+- **Teststreifen:** dieselbe Kennung mit Ruhezone 0, 1 und 2 Modulen («RZ 0» bis «RZ 2») und danach «Nur QR» für die Zentrierung. In der Web-App unter Druckliste → «Teststreifen zum Einstellen».

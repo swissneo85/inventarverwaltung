@@ -135,6 +135,12 @@ const routes = [
     meta: { requiresAuth: true, requiresEditor: true }
   },
   {
+    path: '/druckliste',
+    name: 'Druckliste',
+    component: () => import('@/views/Druckliste.vue'),
+    meta: { requiresAuth: true, requiresEditor: true }
+  },
+  {
     path: '/scan/:token?',
     name: 'Scan',
     component: () => import('@/views/Scan.vue'),
