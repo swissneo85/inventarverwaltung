@@ -18,7 +18,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('boxen-auflisten')]
 #[Title('Boxen auflisten')]
-#[Description('Listet Boxen mit Raum, Ort im Raum und Anzahl aktiver Gegenstände darin. Optional nach Raum oder Text im Namen/Beschreibung filtern.')]
+#[Description('Listet Boxen mit Raum, Ort im Raum und Anzahl aktiver Gegenstände darin. Optional nach Raum oder Text im Namen/Beschreibung filtern, ohne_etikett=true: nur Boxen ohne gedrucktes Etikett.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -26,7 +26,7 @@ class BoxenAuflisten extends InventarTool
 {
     protected function ausfuehren(Request $request): Response|ResponseFactory
     {
-        $p = $request->validate(['raum' => 'nullable', 'text' => 'nullable|string|max:200']);
+        $p = $request->validate(['raum' => 'nullable', 'text' => 'nullable|string|max:200', 'ohne_etikett' => 'nullable|boolean']);
         $user = $this->benutzer($request);
 
         $query = Box::with('room')
@@ -39,6 +39,10 @@ class BoxenAuflisten extends InventarTool
         if (filled($p['text'] ?? null)) {
             $text = '%'.trim($p['text']).'%';
             $query->where(fn ($q) => $q->where('name', 'like', $text)->orWhere('description', 'like', $text));
+        }
+
+        if ($p['ohne_etikett'] ?? false) {
+            $query->whereNull('etikett_gedruckt_am');
         }
 
         $boxen = $query->ordered()->get();
@@ -58,6 +62,7 @@ class BoxenAuflisten extends InventarTool
         return [
             'raum' => $schema->string()->description('Raum: R3, 3 oder eindeutiger Name'),
             'text' => $schema->string()->description('Teil des Namens oder der Beschreibung'),
+            'ohne_etikett' => $schema->boolean()->description('nur Boxen, für die noch nie ein Etikett gedruckt wurde'),
         ];
     }
 }

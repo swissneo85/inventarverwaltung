@@ -63,6 +63,47 @@ class EtikettZiele
         return ['gefunden' => $gefunden, 'fehlend' => $fehlend];
     }
 
+    /**
+     * Vorschläge für eine unbekannte Kennung, höchstens 5:
+     * - blosse Zahl «42»: die existierenden I42, B42, R42
+     * - Text «Bohrmaschine»: Gegenstände, Boxen und Räume mit dem Text im Namen
+     * - Kennung, die es nicht gibt («I9999»): nichts
+     *
+     * @return list<string> z. B. ["I42 Bohrmaschine", "B42 Werkzeug"]
+     */
+    public function vorschlaege(?User $user, string $roh): array
+    {
+        $roh = trim($roh);
+        if ($roh === '' || self::zerlegen($roh)) {
+            return [];
+        }
+
+        $treffer = [];
+        if (ctype_digit($roh)) {
+            foreach (self::ARTEN as $art) {
+                if ($ziel = $this->laden($user, $art, (int) $roh)) {
+                    $treffer[] = self::kennung($art, $ziel->id).' '.$ziel->name;
+                }
+            }
+
+            return $treffer;
+        }
+
+        $muster = '%'.str_replace(['%', '_'], ['\%', '\_'], $roh).'%';
+        $abfragen = [
+            'item' => Item::query()->visibleToUser($user)->where('status', 'aktiv'),
+            'box' => Box::query(),
+            'room' => Room::query(),
+        ];
+        foreach ($abfragen as $art => $query) {
+            foreach ($query->where('name', 'like', $muster)->orderBy('name')->limit(5)->get(['id', 'name']) as $ziel) {
+                $treffer[] = self::kennung($art, $ziel->id).' '.$ziel->name;
+            }
+        }
+
+        return array_slice($treffer, 0, 5);
+    }
+
     /** «I34», «b 12», «R-4» → ['item', 34]. Blosse Zahlen sind mehrdeutig → null. */
     public static function zerlegen(string $kennung): ?array
     {

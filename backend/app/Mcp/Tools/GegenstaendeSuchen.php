@@ -45,6 +45,7 @@ class GegenstaendeSuchen extends InventarTool
             'ohne_foto' => 'nullable|boolean',
             'garantie_laeuft_ab' => 'nullable|boolean',
             'mit_zubehoer' => 'nullable|boolean',
+            'ohne_etikett' => 'nullable|boolean',
             'seite' => 'nullable|integer|min:1',
             'pro_seite' => 'nullable|integer|min:1|max:100',
         ], [
@@ -80,6 +81,9 @@ class GegenstaendeSuchen extends InventarTool
         }
         if ($p['garantie_laeuft_ab'] ?? false) {
             $filter['warranty_expiring'] = true;
+        }
+        if ($p['ohne_etikett'] ?? false) {
+            $filter['no_label'] = true;
         }
         if ($p['mit_zubehoer'] ?? false) {
             $filter['show_accessories'] = true;
@@ -122,6 +126,7 @@ class GegenstaendeSuchen extends InventarTool
             'in_inbox' => $schema->boolean()->description('true: nur Gegenstände in der Inbox, false: nur einsortierte'),
             'ohne_foto' => $schema->boolean()->description('nur Gegenstände ohne Foto'),
             'garantie_laeuft_ab' => $schema->boolean()->description('Garantie abgelaufen oder läuft in 30 Tagen ab'),
+            'ohne_etikett' => $schema->boolean()->description('nur Gegenstände, für die noch nie ein Etikett gedruckt wurde (für Sammelaufträge mit etiketten-drucken)'),
             'mit_zubehoer' => $schema->boolean()->description('Zubehör als eigene Treffer zeigen (Standard: nein, ausser bei «raum»)'),
             'seite' => $schema->integer()->min(1)->description('Seite, Standard 1'),
             'pro_seite' => $schema->integer()->min(1)->max(100)->description('Treffer pro Seite, Standard 25, höchstens 100'),
