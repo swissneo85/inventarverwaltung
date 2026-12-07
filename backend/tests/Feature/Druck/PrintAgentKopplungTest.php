@@ -19,6 +19,13 @@ class PrintAgentKopplungTest extends TestCase
 {
     private const TOKEN = 'exe-token-0123456789-0123456789-abcdefgh';
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // Testanfragen gehen an «localhost»; der darf nicht als öffentlicher Hostname (APP_URL) gelten
+        config(['app.url' => 'https://inventar.example.ch']);
+    }
+
     private function pair(string $token = self::TOKEN, array $daten = [])
     {
         return $this->postJson('/api/print-agent/pair', $daten + [
