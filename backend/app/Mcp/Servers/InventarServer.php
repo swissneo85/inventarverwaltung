@@ -10,6 +10,9 @@ use App\Mcp\Tools\BoxInRaumStellen;
 use App\Mcp\Tools\BoxLoeschen;
 use App\Mcp\Tools\BoxUmbenennen;
 use App\Mcp\Tools\DokumenteAnzeigen;
+use App\Mcp\Tools\DrucklisteAnzeigen;
+use App\Mcp\Tools\Druckstatus;
+use App\Mcp\Tools\EtikettenDrucken;
 use App\Mcp\Tools\FotoLoeschen;
 use App\Mcp\Tools\FotosAnzeigen;
 use App\Mcp\Tools\FotoVonUrlHinzufuegen;
@@ -43,7 +46,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Attributes\Version;
 
 #[Name('Inventar')]
-#[Version('0.8.0')]
+#[Version('0.9.0')]
 #[Instructions(<<<'MD'
     Inventarverwaltung einer Familie: Gegenstände liegen lose in einem Raum, in einer Box
     oder gehören als Zubehör zu einem anderen Gegenstand. Neue Gegenstände ohne Ort liegen in der Inbox.
@@ -56,6 +59,8 @@ use Laravel\Mcp\Server\Attributes\Version;
     Vor dem Anlegen prüfen, ob es Gegenstand, Box, Raum, Kategorie oder Person schon gibt.
     Personen nur mit vollem Namen anlegen; bei nur einem Vornamen zuerst nachfragen.
     Löschen und Massenänderungen nur nach ausdrücklicher Zustimmung des Benutzers.
+    Etiketten (QR-Code mit der Kennung) druckt etiketten-drucken auf dem Etikettendrucker an Peters PC;
+    ist der PC aus, wartet der Auftrag. Stand mit druckstatus.
     Antworte dem Benutzer auf Deutsch.
     MD)]
 class InventarServer extends Server
@@ -76,6 +81,7 @@ class InventarServer extends Server
         RaumAnzeigen::class,
         KategorienAuflisten::class,
         PersonenAuflisten::class,
+        Druckstatus::class,
 
         // Schreiben (editor, admin)
         GegenstandAnlegen::class,
@@ -95,6 +101,8 @@ class InventarServer extends Server
         PersonAnlegen::class,
         UploadLinkErstellen::class,
         FotoVonUrlHinzufuegen::class,
+        DrucklisteAnzeigen::class,
+        EtikettenDrucken::class,
 
         // Massenänderungen (editor, admin; destruktiv markiert)
         GegenstaendeVerschieben::class,

@@ -97,3 +97,9 @@ Drucker: Brother PT-P710BT (P-touch Cube Plus) per USB an Peters Windows-PC, nor
   - `config.ini` (nicht im Git, Vorlage `config.example.ini`): Server-URL `http://192.168.10.7:8080`, Token, Druckername, Druckweg, Bandbreite (auto/fest), Rand-Korrektur in mm.
   - Start über die Aufgabenplanung bei der Anmeldung (`aufgabe-einrichten.ps1`).
   - Tests ohne Drucker: `print-agent/tests` (laufen in GitHub Actions, Job `print-agent`).
+
+### MCP-Werkzeuge für Etiketten
+
+- `etiketten-drucken` (ab Editor): `kennungen` (I/B/R gemischt, max. 100, Reihenfolge = Streifen) oder `aus_druckliste=true` (druckt die eigene Druckliste und leert sie); `vorlage` (Standard `qr_angaben`), `bandbreite` (Standard: eingelegtes Band, sonst `standard_bandbreite`), `ziel` = `sofort` | `druckliste`, `inhaltsvermerk` (Text statt Name für alle Etiketten des Aufrufs), `schnitt`. Unbekannte Kennungen werden mit Vorschlägen gemeldet (`EtikettZiele::vorschlaege`: blosse Zahl → existierende I/B/R, Text → Namen); gedruckt wird, wenn mindestens eine gültig ist. Antwort: Auftrags-ID, Anzahl, Agent online/offline, Warnung bei anderem eingelegtem Band. Quelle der Aufträge `mcp`.
+- `druckliste-anzeigen` (ab Editor), `druckstatus` (alle; optional `auftrag` für einen einzelnen Auftrag).
+- Filter `ohne_etikett` in `gegenstaende-suchen`, `boxen-auflisten`, `raeume-auflisten` (für Sammelaufträge).

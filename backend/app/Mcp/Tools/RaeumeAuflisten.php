@@ -17,7 +17,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('raeume-auflisten')]
 #[Title('Räume auflisten')]
-#[Description('Listet alle Räume mit Anzahl Boxen und Gegenständen. Die Zahl der Gegenstände schliesst Gegenstände in den Boxen des Raums und Zubehör ein (nur aktive). Details zu einem Raum: raum-anzeigen.')]
+#[Description('Listet alle Räume mit Anzahl Boxen und Gegenständen. Die Zahl der Gegenstände schliesst Gegenstände in den Boxen des Raums und Zubehör ein (nur aktive). Details zu einem Raum: raum-anzeigen. ohne_etikett=true: nur Räume ohne gedrucktes Etikett.')]
 #[IsReadOnly]
 #[IsIdempotent]
 #[IsOpenWorld(false)]
@@ -27,10 +27,13 @@ class RaeumeAuflisten extends InventarTool
     {
         $user = $this->benutzer($request);
         $search = app(SearchItems::class);
-        $rooms = Room::withCount('boxes')->ordered()->get();
+        $ohneEtikett = (bool) ($request->validate(['ohne_etikett' => 'nullable|boolean'])['ohne_etikett'] ?? false);
+        $rooms = Room::withCount('boxes')
+            ->when($ohneEtikett, fn ($q) => $q->whereNull('etikett_gedruckt_am'))
+            ->ordered()->get();
 
         if ($rooms->isEmpty()) {
-            return Response::text('Es gibt noch keine Räume.');
+            return Response::text($ohneEtikett ? 'Alle Räume haben schon ein Etikett.' : 'Es gibt noch keine Räume.');
         }
 
         $daten = $rooms->map(fn (Room $room) => [
@@ -51,7 +54,9 @@ class RaeumeAuflisten extends InventarTool
 
     public function schema(JsonSchema $schema): array
     {
-        return [];
+        return [
+            'ohne_etikett' => $schema->boolean()->description('nur Räume, für die noch nie ein Etikett gedruckt wurde'),
+        ];
     }
 
     protected function protokollZusammenfassung(array $daten): ?string
