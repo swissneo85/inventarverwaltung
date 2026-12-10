@@ -27,9 +27,10 @@ return [
 
     'baender' => [
         9 => [
-            // 50 px ≈ 7 mm: QR-Modul 2 px bei Ruhezone 0, 1 und 2 gleich → 2 kostet nichts
+            // 50 px ≈ 7 mm: QR-Modul 2 px bei Ruhezone 0, 1 und 2. RZ 2 füllt die ganze Höhe
+            // bis an den Bandrand; im Test (10.12.2026) las das Handy RZ 1 am sichersten
             'hoehe_px' => (int) env('ETIKETT_HOEHE_9', 50),
-            'ruhezone' => (int) env('ETIKETT_RUHEZONE_9', 2),
+            'ruhezone' => (int) env('ETIKETT_RUHEZONE_9', 1),
             'angaben' => false,
         ],
         12 => [
