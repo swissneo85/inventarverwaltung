@@ -7,6 +7,7 @@ import base64
 import io
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -495,6 +496,39 @@ class UsbStatusTest(unittest.TestCase):
 
         self.assertIsNone(PtStatus.lesen(self.ANTWORT[:20]))
         self.assertIsNone(PtStatus.lesen(b"\x00" * 32))
+
+    def meldung(self, art, phase=1):
+        from usb_drucker import PtStatus
+
+        roh = bytearray(self.ANTWORT)
+        roh[18], roh[19] = art, phase
+        return PtStatus.lesen(bytes(roh))
+
+    def test_fertig_meldungen_waehrend_des_sendens_zaehlen_mit(self):
+        """Auftrag #5 (10.12.): 3 × «Druck fertig» kamen schon beim Senden, nur 1 danach."""
+        from druckweg_raster import RasterDruckweg
+        from usb_drucker import ART_DRUCK_FERTIG, ART_PHASENWECHSEL
+
+        class FalscheUsb:
+            def __init__(self, meldungen):
+                self.meldungen = list(meldungen)
+
+            def status_lesen(self, timeout_s):
+                return self.meldungen.pop(0) if self.meldungen else None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            weg = RasterDruckweg(konfig_modul.laden(Path(tmp) / "fehlt.ini"))
+        weg._fertig, weg._phase = 0, None
+        beim_senden = [self.meldung(ART_PHASENWECHSEL), self.meldung(ART_DRUCK_FERTIG),
+                       self.meldung(ART_PHASENWECHSEL, 0)] * 3
+        weg._meldungen_lesen(FalscheUsb(beim_senden))
+        self.assertEqual(3, weg._fertig)
+
+        start = time.monotonic()
+        with self.assertLogs("agent.raster", "INFO") as logs:
+            weg._warten(FalscheUsb([self.meldung(ART_DRUCK_FERTIG)]), 4)
+        self.assertLess(time.monotonic() - start, 1)  # nicht 8 s auf Ruhe warten
+        self.assertIn("alle 4 Etiketten fertig", logs.output[-1])
 
     def test_ohne_windows_keine_geraete(self):
         import usb_drucker

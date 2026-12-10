@@ -175,6 +175,7 @@ class RasterDruckweg:
         self.status_intervall_s = konfig.getfloat("raster", "status_intervall_s", fallback=30)
         self.abbruch = threading.Event()
         self._letzter_status = None  # (Zeitpunkt, Druckerstatus)
+        self._fertig, self._phase = 0, None
 
     # ── Status ────────────────────────────────────────────────────────────
     def status(self) -> Druckerstatus:
@@ -220,6 +221,7 @@ class RasterDruckweg:
 
         self.abbruch.clear()
         self._letzter_status = None  # danach frisch abfragen
+        self._fertig, self._phase = 0, None  # «Druck fertig»-Meldungen dieses Streifens
         band = int(auftrag["bandbreite"])
         schnitt = auftrag.get("schnitt", "kette")
         k = self.k_einzeln if schnitt == "einzeln" else self.k_kette
@@ -287,41 +289,40 @@ class RasterDruckweg:
             self._auswerten(pt)
 
     def _auswerten(self, pt) -> None:
+        """Meldung loggen, «Druck fertig» zählen (auch die, die schon während des Sendens kommen)."""
         import usb_drucker
 
         log.info("Drucker meldet: %s [%s]", pt.kurz(), pt.roh.hex(" "))
+        self._phase = pt.phase
         if pt.art in (usb_drucker.ART_FEHLER, usb_drucker.ART_AUS) or pt.fehler:
             raise DruckFehler(f"Drucker meldet Fehler: {pt.text()}. Bitte Streifen prüfen.")
+        if pt.art == usb_drucker.ART_DRUCK_FERTIG:
+            self._fertig += 1
 
     def _warten(self, usb, n: int) -> None:
         """
-        Bis der Drucker n× «Druck fertig» meldet. Meldet er nur einen Teil und danach länger
-        nichts mehr, aber steht wieder auf «empfängt», gilt der Streifen als fertig (Warnung im Log).
-        Ohne jede Fertig-Meldung: Fehler, nie stillschweigend «gedruckt».
+        Bis der Drucker n× «Druck fertig» gemeldet hat (gezählt ab dem ersten Etikett). Meldet er nur
+        einen Teil und danach länger nichts mehr, steht aber wieder auf «empfängt», gilt der Streifen
+        als fertig (Warnung im Log). Ohne jede Fertig-Meldung: Fehler, nie stillschweigend «gedruckt».
         """
-        import usb_drucker
-
         ende = time.monotonic() + 30 + 8 * n
-        fertig, phase, zuletzt = 0, None, time.monotonic()
-        while time.monotonic() < ende:
+        zuletzt = time.monotonic()
+        while self._fertig < n and time.monotonic() < ende:
             if self.abbruch.is_set():
-                raise Abgebrochen(f"Am PC abgebrochen, {fertig} von {n} Etiketten fertig")
+                raise Abgebrochen(f"Am PC abgebrochen, {self._fertig} von {n} Etiketten fertig")
             pt = usb.status_lesen(0.5)
             if pt is None:
-                if fertig and phase == 0 and time.monotonic() - zuletzt > 8:
+                if self._fertig and self._phase == 0 and time.monotonic() - zuletzt > 8:
                     log.warning("Drucker meldete %d von %d Etiketten fertig und ist wieder bereit, gilt als fertig",
-                                fertig, n)
+                                self._fertig, n)
                     return
                 continue
             zuletzt = time.monotonic()
-            phase = pt.phase
             self._auswerten(pt)
-            if pt.art == usb_drucker.ART_DRUCK_FERTIG:
-                fertig += 1
-                if fertig >= n:
-                    return
-        raise DruckFehler(f"Drucker hat das Ende nicht gemeldet ({fertig} von {n} Etiketten fertig). "
-                          "Bitte Streifen prüfen, der Auftrag wird nicht wiederholt.")
+        if self._fertig < n:
+            raise DruckFehler(f"Drucker hat das Ende nicht gemeldet ({self._fertig} von {n} Etiketten fertig). "
+                              "Bitte Streifen prüfen, der Auftrag wird nicht wiederholt.")
+        log.info("Drucker meldet alle %d Etiketten fertig", n)
 
     def _ruecksetzen(self, usb) -> None:
         """Rest im Drucker verwerfen. Was er schon im Speicher hat, druckt er noch fertig."""
