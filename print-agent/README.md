@@ -34,7 +34,8 @@ Einstellungen → Bluetooth & Geräte → Drucker & Scanner. Python oder andere 
      Im Log steht pro Etikett, welcher Schnitt gesendet wurde.
    - QR-Codes «RZ 0», «RZ 1», «RZ 2» mit dem Handy scannen (Inventar → QR-Code). Die kleinste
      Ruhezone, die sicher geht, Claude melden; sie kommt als `ETIKETT_RUHEZONE_12` auf den Server.
-   - «Nur QR» mittig? Sonst `[raster] ausgleich_vorne_mm` (siehe Einstellungen).
+   - «Nur QR» mittig? Kurze Etiketten verlängert der Agent auf 26 mm, Weiss gleich verteilt.
+     Sonst `[raster] mindestlaenge_mm` bzw. `ausgleich_vorne_mm` (siehe Einstellungen).
 
 Das ist alles. Der Agent startet ab jetzt bei jeder Anmeldung von selbst, ohne Fenster.
 
@@ -90,9 +91,11 @@ Optionen, auskommentiert. Nach einer Änderung: Tray → Beenden, exe wieder sta
 - `[server] url`: andere Server-Adresse.
 - `[drucker] name`: bestimmter Drucker, wenn mehrere P-touch installiert sind.
 - `[drucker] bandbreite = 24`: Band fest, statt in der Web-App gewählt.
-- `[raster] ausgleich_vorne_mm`: «Nur QR» mittig rücken. Beim Teststreifen Abstand linker
-  Schnitt → QR (a) und QR → rechter Schnitt (b) messen, `ausgleich_vorne_mm = b − a` (fügt links
-  so viel Weiss ein). Danach nochmals einen Teststreifen.
+- `[raster] mindestlaenge_mm` (Standard 26): Kürzere Etiketten verlängert der Drucker selbst, aber
+  nur hinten (darum sass «Nur QR» nicht mittig). Der Agent verlängert sie vorher auf diese Länge und
+  verteilt das Weiss auf beide Seiten.
+- `[raster] ausgleich_vorne_mm`: falls «Nur QR» trotzdem nicht mittig ist. Rand links (a) und
+  rechts (b) messen, `ausgleich_vorne_mm = (b − a) / 2` (fügt links so viel Weiss ein).
 - `[drucker] rand_korrektur_erstes_mm`, `rand_korrektur_mm`: alter Ausgleich (positiv hängt hinten
   Weiss an, negativ nimmt vorne Weiss weg). Für «Nur QR» nicht mehr nötig.
 - `[agent] sammeln_s = 5`: Aufträge, die kurz nacheinander kommen, auf einen Streifen.

@@ -15,7 +15,9 @@ Nur ctypes (kein pywin32), damit das Modul auch unter Linux importierbar ist (Te
 
 import ctypes
 import logging
+import queue
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -188,18 +190,29 @@ def geraete() -> List[str]:
 
 
 class UsbVerbindung:
-    """Offene Verbindung zum Drucker. Als Kontextmanager verwenden, damit der Handle sicher zugeht."""
+    """
+    Offene Verbindung zum Drucker. Als Kontextmanager verwenden, damit der Handle sicher zugeht.
+
+    Ein Hintergrund-Thread hält ständig eine Leseanfrage offen und sammelt die Statusmeldungen
+    in einer Warteschlange. So kann der Drucker seine Meldungen jederzeit loswerden, auch während
+    der Agent minutenlang schreibt, und keine Leseanfrage wird mitten im Druck abgebrochen
+    (2.0.2-Test 1: «Übertragungsfehler» am Streifenende, als nur zwischen den Etiketten kurz
+    gelesen und die Anfrage nach 50 ms abgebrochen wurde).
+    """
 
     def __init__(self, pfad: str):
         self.pfad = pfad
-        self._rest = b""  # angefangene Statusmeldung
         # GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, FILE_FLAG_OVERLAPPED
         h = _k32.CreateFileW(pfad, 0xC0000000, 0x3, None, 3, 0x40000000, None)
         if h in (None, _UNGUELTIG):
             fehler = ctypes.get_last_error()
             raise UsbFehler(f"Drucker lässt sich nicht öffnen ({ctypes.FormatError(fehler).strip()})", fehler)
         self._h = h
-        self._ereignis = _k32.CreateEventW(None, True, False, None)
+        self._schreib_ereignis = _k32.CreateEventW(None, True, False, None)
+        self._meldungen = queue.Queue()
+        self._stopp = threading.Event()
+        self._leser = threading.Thread(target=self._lesen, name="usb-lesen", daemon=True)
+        self._leser.start()
 
     def __enter__(self):
         return self
@@ -209,26 +222,94 @@ class UsbVerbindung:
 
     def schliessen(self) -> None:
         if self._h:
+            self._stopp.set()
+            self._leser.join(3)
             _k32.CloseHandle(self._h)
-            _k32.CloseHandle(self._ereignis)
+            _k32.CloseHandle(self._schreib_ereignis)
             self._h = None
 
-    def _io(self, schreiben: bool, puffer, laenge: int, timeout_s: float) -> int:
-        """Überlappte Ein-/Ausgabe mit Zeitlimit. -1 = Zeitlimit (Vorgang abgebrochen)."""
-        _k32.ResetEvent(self._ereignis)
+    # ── Lesen (Hintergrund) ───────────────────────────────────────────────
+    def _lesen(self) -> None:
+        ereignis = _k32.CreateEventW(None, True, False, None)
+        puffer = ctypes.create_string_buffer(64)
+        rest = b""
+        try:
+            while not self._stopp.is_set():
+                _k32.ResetEvent(ereignis)
+                ov = _OVERLAPPED()
+                ov.hEvent = ereignis
+                if not _k32.ReadFile(self._h, puffer, 64, None, ctypes.byref(ov)):
+                    fehler = ctypes.get_last_error()
+                    if fehler != ERROR_IO_PENDING:
+                        self._meldungen.put(UsbFehler(f"USB-Lesefehler ({ctypes.FormatError(fehler).strip()})", fehler))
+                        return
+                    # Offen lassen, bis etwas kommt; abgebrochen wird nur beim Schliessen
+                    while _k32.WaitForSingleObject(ereignis, 200) != WAIT_OBJECT_0:
+                        if self._stopp.is_set():
+                            _k32.CancelIoEx(self._h, ctypes.byref(ov))
+                            n = ctypes.c_uint32(0)
+                            _k32.GetOverlappedResult(self._h, ctypes.byref(ov), ctypes.byref(n), True)
+                            return
+                n = ctypes.c_uint32(0)
+                if not _k32.GetOverlappedResult(self._h, ctypes.byref(ov), ctypes.byref(n), True):
+                    fehler = ctypes.get_last_error()
+                    self._meldungen.put(UsbFehler(f"USB-Lesefehler ({ctypes.FormatError(fehler).strip()})", fehler))
+                    return
+                if n.value == 0:
+                    time.sleep(0.05)  # usbprint meldet «nichts da» sofort
+                    continue
+                daten = puffer.raw[:n.value]
+                log.debug("USB empfangen: %s", daten.hex(" "))
+                rest += daten
+                while True:
+                    # Auf den Anfang einer Meldung synchronisieren
+                    start = rest.find(b"\x80\x20")
+                    if start < 0:
+                        rest = rest[-1:]
+                        break
+                    rest = rest[start:]
+                    if len(rest) < 32:
+                        break
+                    status, rest = PtStatus.lesen(rest[:32]), rest[32:]
+                    if status:
+                        self._meldungen.put(status)
+        finally:
+            _k32.CloseHandle(ereignis)
+
+    def status_lesen(self, timeout_s: float) -> Optional[PtStatus]:
+        """Nächste Statusmeldung oder None nach timeout_s (0 = nur nachsehen)."""
+        try:
+            meldung = self._meldungen.get(timeout=timeout_s) if timeout_s > 0 else self._meldungen.get_nowait()
+        except queue.Empty:
+            return None
+        if isinstance(meldung, Exception):
+            raise meldung
+        return meldung
+
+    # ── Schreiben ─────────────────────────────────────────────────────────
+    def schreiben(self, daten: bytes, timeout_s: float = 30) -> None:
+        """Alles schreiben. Der Drucker bremst über USB, solange sein Puffer voll ist."""
+        puffer = ctypes.create_string_buffer(daten, len(daten))
+        gesendet = 0
+        while gesendet < len(daten):
+            n = self._schreiben_teil(ctypes.byref(puffer, gesendet), len(daten) - gesendet, timeout_s)
+            if n < 0:
+                raise UsbFehler(f"Drucker nimmt keine Daten an (nach {gesendet} von {len(daten)} Byte, {timeout_s:.0f} s)")
+            gesendet += n
+
+    def _schreiben_teil(self, puffer, laenge: int, timeout_s: float) -> int:
+        """Überlapptes Schreiben mit Zeitlimit. -1 = Zeitlimit (Vorgang abgebrochen)."""
+        _k32.ResetEvent(self._schreib_ereignis)
         ov = _OVERLAPPED()
-        ov.hEvent = self._ereignis
-        funktion = _k32.WriteFile if schreiben else _k32.ReadFile
-        if not funktion(self._h, puffer, laenge, None, ctypes.byref(ov)):
+        ov.hEvent = self._schreib_ereignis
+        if not _k32.WriteFile(self._h, puffer, laenge, None, ctypes.byref(ov)):
             fehler = ctypes.get_last_error()
             if fehler != ERROR_IO_PENDING:
-                raise UsbFehler(f"USB-{'Schreib' if schreiben else 'Lese'}fehler ({ctypes.FormatError(fehler).strip()})",
-                                fehler)
-            if _k32.WaitForSingleObject(self._ereignis, int(timeout_s * 1000)) != WAIT_OBJECT_0:
+                raise UsbFehler(f"USB-Schreibfehler ({ctypes.FormatError(fehler).strip()})", fehler)
+            if _k32.WaitForSingleObject(self._schreib_ereignis, int(timeout_s * 1000)) != WAIT_OBJECT_0:
                 _k32.CancelIoEx(self._h, ctypes.byref(ov))
                 n = ctypes.c_uint32(0)
-                # Warten, bis der Vorgang wirklich zu ist (Puffer erst danach frei). Kam genau jetzt
-                # noch etwas an, zählt es: sonst ginge eine Statusmeldung verloren.
+                # Warten, bis der Vorgang wirklich zu ist (Puffer erst danach frei)
                 if _k32.GetOverlappedResult(self._h, ctypes.byref(ov), ctypes.byref(n), True) and n.value:
                     return n.value
                 return -1
@@ -238,40 +319,10 @@ class UsbVerbindung:
             raise UsbFehler(f"USB-Übertragung gescheitert ({ctypes.FormatError(fehler).strip()})", fehler)
         return n.value
 
-    def schreiben(self, daten: bytes, timeout_s: float = 30) -> None:
-        """Alles schreiben. Der Drucker bremst über USB, solange sein Puffer voll ist."""
-        puffer = ctypes.create_string_buffer(daten, len(daten))
-        gesendet = 0
-        while gesendet < len(daten):
-            n = self._io(True, ctypes.byref(puffer, gesendet), len(daten) - gesendet, timeout_s)
-            if n < 0:
-                raise UsbFehler(f"Drucker nimmt keine Daten an (nach {gesendet} von {len(daten)} Byte, {timeout_s:.0f} s)")
-            gesendet += n
-
-    def status_lesen(self, timeout_s: float) -> Optional[PtStatus]:
-        """Nächste Statusmeldung oder None nach timeout_s."""
-        ende = time.monotonic() + timeout_s
-        puffer = ctypes.create_string_buffer(64)
-        while len(self._rest) < 32:
-            rest_s = ende - time.monotonic()
-            if rest_s <= 0:
-                return None
-            n = self._io(False, puffer, 64, max(0.05, rest_s))
-            if n < 0:
-                return None
-            if n == 0:
-                time.sleep(0.05)  # usbprint meldet «nichts da» sofort
-                continue
-            self._rest += puffer.raw[:n]
-            # Auf den Anfang einer Meldung synchronisieren
-            start = self._rest.find(b"\x80\x20")
-            self._rest = self._rest[start:] if start >= 0 else self._rest[-1:]
-        status, self._rest = PtStatus.lesen(self._rest[:32]), self._rest[32:]
-        return status
-
     def status_abfragen(self, timeout_s: float = 3, ruecksetzen: bool = True) -> PtStatus:
         """Drucker zurücksetzen (Puffer leeren) und Status abfragen."""
-        self._rest = b""
+        while self.status_lesen(0):  # Altes verwerfen
+            pass
         self.schreiben((RUECKSETZEN if ruecksetzen else b"") + STATUS_ABFRAGE, timeout_s)
         ende = time.monotonic() + timeout_s
         while time.monotonic() < ende:

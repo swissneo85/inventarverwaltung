@@ -433,6 +433,23 @@ class RasterTest(unittest.TestCase):
         raster = d[d.index(b"M\x02") + 2:]
         self.assertTrue(raster.startswith(b"Z" * 8 + b"G"))
 
+    def test_kurze_etiketten_auf_mindestlaenge_beidseitig(self):
+        from druckweg_raster import etikett_befehle, polster
+
+        # «Nur QR» 18 mm: 112 px Bild + 2 × 14 Rand = 140; Mindestlänge 26 mm = 184 px → 44 fehlen
+        self.assertEqual((22, 22), polster(112, 14, 0, mm_zu_px(26)))
+        self.assertEqual((22, 23), polster(111, 14, 0, mm_zu_px(26)))
+        # Lange Etiketten bleiben, wie sie sind
+        self.assertEqual((0, 0), polster(280, 14, 0, mm_zu_px(26)))
+        self.assertEqual((5, 0), polster(280, 14, 5, mm_zu_px(26)))
+
+        d = etikett_befehle(self.bild(), 18, True, True, rand_punkte=14, mindest_punkte=40)
+        # 5 Bildzeilen + 2 × 14 Rand = 33 → 7 fehlen: 3 vorne, 4 hinten → 12 Rasterzeilen
+        self.assertEqual(bytes([12, 0, 0, 0]), d[7:11])
+        raster = d[d.index(b"M\x02") + 2:]
+        self.assertTrue(raster.startswith(b"Z" * 4 + b"G"))  # 3 Polster + leere Bildspalte 0
+        self.assertTrue(raster.endswith(b"Z" * 6 + b"\x1a"))  # 2 leere Bildspalten + 4 Polster
+
     def test_teile_pro_etikett_mit_schnitt(self):
         from druckweg_raster import KOPF, befehle, schnitt_text, teile
 

@@ -85,6 +85,7 @@ Drucker: Brother PT-P710BT (P-touch Cube Plus) per USB an Peters Windows-PC, nor
 - **Daten:** `print_list_items` (Druckliste pro Benutzer), `print_jobs` (pending → printing → done/failed, Quelle web/mcp), `print_job_items` (Reihenfolge, Kennung, PNG als base64), `print_agents` (Heartbeat, Band, Status). `etikett_gedruckt_am` bei `items`, `boxes`, `rooms` wird gesetzt, wenn ein Auftrag erledigt ist; Filter `no_label` («Ohne Etikett») in den Listen.
 - Die PNGs werden beim Anlegen des Auftrags gerendert (gedruckt wird, was die Vorschau zeigte). Erledigte und fehlgeschlagene Aufträge löscht `druckauftraege:prune` nach 30 Tagen.
 - **Web-API** (`DruckController`): `GET /api/print/status` für alle; Druckliste (`/api/print/list`), Vorschau (`/api/print/preview`), Auftrag (`/api/print/jobs`) und Teststreifen (`/api/print/test`) ab Editor.
+- **Ruhezone 18 mm:** Teststreifen 10.12.2026: RZ 2 (Standard) ist Peters Wahl, Handy liest sie sicher. 12 mm noch nicht getestet.
 - **Teststreifen:** dieselbe Kennung mit Ruhezone 0, 1 und 2 Modulen («RZ 0» bis «RZ 2») und danach «Nur QR» für die Zentrierung. In der Web-App unter Druckliste → «Teststreifen zum Einstellen».
 
 ### Agent-API und Druck-Agent

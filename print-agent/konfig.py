@@ -46,6 +46,7 @@ STANDARD = {
     "raster": {
         "rand_mm": "2",
         "ausgleich_vorne_mm": "0",
+        "mindestlaenge_mm": "26",
         "drehen": "false",
         "spiegeln": "false",
         "status_intervall_s": "30",
@@ -101,8 +102,11 @@ VORLAGE = """\
 [raster]
 ; Vorschub vor und nach jedem Etikett in mm (mindestens 2)
 ; rand_mm = 2
-; «Nur QR» mittig: so viel Weiss VOR jedes Etikett (links). Teststreifen drucken, bei «Nur QR»
-; Rand links (a) und rechts (b) in mm messen, dann ausgleich_vorne_mm = b − a.
+; Kürzere Etiketten (samt Rand) verlängert der Drucker selbst, aber nur hinten. Der Agent
+; verlängert sie darum vorher auf diese Länge, Weiss gleich verteilt («Nur QR» mittig).
+; mindestlaenge_mm = 26
+; Falls «Nur QR» trotzdem nicht mittig ist: so viel Weiss zusätzlich VOR jedes Etikett (links).
+; Rand links (a) und rechts (b) in mm messen, dann ausgleich_vorne_mm = (b − a) / 2.
 ; ausgleich_vorne_mm = 0
 ; So oft (Sekunden) Band und Fehler beim Drucker abfragen, solange er bereit ist
 ; status_intervall_s = 30
