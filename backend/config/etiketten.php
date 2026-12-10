@@ -11,7 +11,7 @@
 |
 | Höhe = bedruckbare Höhe des Bandes in Pixeln bei 180 dpi (1 mm = 7.09 px).
 | Werte laut Brother-Rasterreferenz zum PT-P710BT: 24 mm → 128 px (18 mm),
-| 18 mm → 112 px, 12 mm → 70 px. Nach dem Testdruck über die Umgebung
+| 18 mm → 112 px, 12 mm → 70 px, 9 mm → 50 px. Nach dem Testdruck über die Umgebung
 | justierbar, ohne neuen Build (docker-compose.yml auf der VM):
 |   ETIKETT_HOEHE_12=70  ETIKETT_RUHEZONE_12=1  usw.
 |
@@ -26,6 +26,12 @@ return [
     'dpi' => 180,
 
     'baender' => [
+        9 => [
+            // 50 px ≈ 7 mm: QR-Modul 2 px bei Ruhezone 0, 1 und 2 gleich → 2 kostet nichts
+            'hoehe_px' => (int) env('ETIKETT_HOEHE_9', 50),
+            'ruhezone' => (int) env('ETIKETT_RUHEZONE_9', 2),
+            'angaben' => false,
+        ],
         12 => [
             'hoehe_px' => (int) env('ETIKETT_HOEHE_12', 70),
             'ruhezone' => (int) env('ETIKETT_RUHEZONE_12', 1),

@@ -29,7 +29,7 @@ STANDARD = {
     "drucker": {
         "name": "",  # leer = erster Brother-PT-Drucker aus der Windows-Druckerliste
         "druckweg": "raster",  # raster = direkt über USB, gdi = Windows-Treiber, bpac = b-PAC
-        "bandbreite": "auto",  # auto = vom Drucker bzw. in der Web-App eingestellt; sonst 12, 18, 24
+        "bandbreite": "auto",  # auto = vom Drucker bzw. in der Web-App eingestellt; sonst 9, 12, 18, 24
         "rand_korrektur_erstes_mm": "0",
         "rand_korrektur_mm": "0",
     },

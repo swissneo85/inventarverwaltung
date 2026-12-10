@@ -32,7 +32,7 @@ final class Vorlagen
 
     /**
      * Vorlage, die auf diesem Band tatsächlich gedruckt wird, und ein Hinweis, falls
-     * sie abweicht (12 mm: «QR + Angaben» → «QR + Kennung»).
+     * sie abweicht (9 und 12 mm: «QR + Angaben» → «QR + Kennung»).
      *
      * @return array{0: string, 1: ?string}
      */
