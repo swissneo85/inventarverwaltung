@@ -21,7 +21,7 @@ from ctypes import wintypes
 
 from PIL import Image, ImageWin
 
-from gemeinsam import DPI, DruckFehler, Druckerstatus, NichtBereit, mm_zu_px
+from gemeinsam import DPI, DruckFehler, Druckerstatus, NichtBereit, mm_zu_px, spooler_fehler_text
 
 log = logging.getLogger("agent.gdi")
 
@@ -104,8 +104,8 @@ class GdiDruckweg:
 
         try:
             h = win32print.OpenPrinter(self.drucker)
-        except Exception:
-            return Druckerstatus(False, self.bandbreite, f"Drucker «{self.drucker}» nicht installiert")
+        except Exception as e:
+            return Druckerstatus(False, self.bandbreite, spooler_fehler_text(e, self.drucker))
         try:
             info = win32print.GetPrinter(h, 2)
         finally:
@@ -114,7 +114,7 @@ class GdiDruckweg:
         st, attr = info["Status"], info["Attributes"]
         probleme = []
         if attr & PRINTER_ATTRIBUTE_WORK_OFFLINE or st & (PRINTER_STATUS_OFFLINE | PRINTER_STATUS_NOT_AVAILABLE):
-            probleme.append("offline")
+            probleme.append("Drucker aus oder nicht verbunden (offline)")
         if st & PRINTER_STATUS_PAUSED:
             probleme.append("angehalten")
         if st & PRINTER_STATUS_ERROR:
@@ -125,6 +125,19 @@ class GdiDruckweg:
         if probleme:
             return Druckerstatus(False, self.bandbreite, ", ".join(probleme))
         return Druckerstatus(True, self.bandbreite, f"bereit, {band}")
+
+    def abbrechen(self) -> None:
+        """Eigene Aufträge («Inventar #…») aus der Windows-Warteschlange löschen."""
+        import win32print
+
+        h = win32print.OpenPrinter(self.drucker)  # eigene Aufträge darf der Besitzer löschen
+        try:
+            for job in win32print.EnumJobs(h, 0, 100, 1):
+                if str(job.get("pDocument", "")).startswith("Inventar #"):
+                    win32print.SetJob(h, job["JobId"], 0, None, win32print.JOB_CONTROL_DELETE)
+                    log.info("Windows-Auftrag %s («%s») gelöscht", job["JobId"], job["pDocument"])
+        finally:
+            win32print.ClosePrinter(h)
 
     # ── Drucken ───────────────────────────────────────────────────────────
     def drucken(self, auftrag: dict, bilder: list) -> None:

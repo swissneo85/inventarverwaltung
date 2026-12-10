@@ -7,6 +7,7 @@ import base64
 import io
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -46,6 +47,7 @@ class FalscherServer:
         self.band_server = band_server
         self.meldungen, self.heartbeats, self.abgeholt_mit, self.kopplungen = [], [], [], []
         self.melden_kaputt = False
+        self.melden_abgelehnt = False
         self.heartbeat_fehler = None
         self.token = None
         self.name = "PC"
@@ -71,6 +73,8 @@ class FalscherServer:
     def melden(self, auftrag_id, status, meldung=None):
         if self.melden_kaputt:
             raise requests.ConnectionError("weg")
+        if self.melden_abgelehnt:
+            raise agent_modul.EndgueltigAbgelehnt("409: nicht in Arbeit")
         self.meldungen.append((auftrag_id, status, meldung))
 
 
@@ -82,9 +86,13 @@ class FalscherDruckweg:
         self._status = status or Druckerstatus(True, 24, "bereit, 24mm")
         self.fehler = fehler
         self.gedruckt = []
+        self.abgebrochen = False
 
     def status(self):
         return self._status
+
+    def abbrechen(self):
+        self.abgebrochen = True
 
     def drucken(self, auftrag, bilder):
         if self.fehler:
@@ -197,6 +205,63 @@ class DruckenTest(Agent):
         server = FalscherServer()
         self.agent(server, FalscherDruckweg(Druckerstatus(True, None, "bereit")), bandbreite=12).laufen(einmal=True)
         self.assertEqual([12], server.abgeholt_mit)
+
+    def test_derselbe_auftrag_wird_nie_zweimal_gedruckt(self):
+        # Server gibt #8 nach Zeitüberschreitung nochmals aus (Meldung kam nicht an)
+        server, weg = FalscherServer([auftrag(8), auftrag(8)]), FalscherDruckweg()
+        a = self.agent(server, weg)
+        a.laufen(einmal=True)
+        a.laufen(einmal=True)
+
+        self.assertEqual(1, len(weg.gedruckt))
+        self.assertEqual([(8, "done", None), (8, "done", None)], server.meldungen)
+
+    def test_auftragsbuch_ueberlebt_neustart(self):
+        pfad = Path(self.tmp.name) / "auftraege.json"
+        buch = agent_modul.Auftragsbuch(pfad)
+        buch.setzen(9, agent_modul.Auftragsbuch.BEGONNEN)
+
+        # Agent neu gestartet, mitten im Druck unterbrochen: nicht wiederholen, sondern failed
+        server, weg = FalscherServer([auftrag(9)]), FalscherDruckweg()
+        a = self.agent(server, weg)
+        a.buch = agent_modul.Auftragsbuch(pfad)
+        a.laufen(einmal=True)
+
+        self.assertEqual([], weg.gedruckt)
+        self.assertEqual(9, server.meldungen[0][0])
+        self.assertEqual("failed", server.meldungen[0][1])
+        self.assertIn("nicht abgeschlossen", server.meldungen[0][2])
+
+    def test_nicht_bereit_darf_spaeter_gedruckt_werden(self):
+        server = FalscherServer([auftrag(10)])
+        weg = FalscherDruckweg(fehler=NichtBereit("Deckel offen"))
+        a = self.agent(server, weg)
+        a.laufen(einmal=True)
+        self.assertEqual((None, None), a.buch.stand(10))
+
+        weg.fehler = None
+        server.auftraege = [auftrag(10)]
+        a.laufen(einmal=True)
+        self.assertEqual(1, len(weg.gedruckt))
+
+    def test_kennungen_fuers_log(self):
+        server, weg = FalscherServer([auftrag(11, 2)]), FalscherDruckweg()
+        self.agent(server, weg).laufen(einmal=True)
+        self.assertEqual(["#11/1 I0", "#11/2 I1"], weg.gedruckt[0][0]["kennungen"])
+
+    def test_abgelehnte_meldung_wird_nicht_wiederholt(self):
+        server = FalscherServer([auftrag(12)])
+        server.melden_abgelehnt = True
+        a = self.agent(server)
+        a.laufen(einmal=True)
+        self.assertEqual([], a.offene_meldungen)
+
+    def test_abbrechen_geht_an_den_druckweg(self):
+        weg = FalscherDruckweg()
+        a = self.agent(FalscherServer(), weg)
+        a.laufen(einmal=True)
+        a.abbrechen()
+        self.assertTrue(weg.abgebrochen)
 
     def test_rand_korrektur_nur_beim_ersten_etikett(self):
         server, weg = FalscherServer([auftrag(1, 2)]), FalscherDruckweg()
@@ -358,6 +423,132 @@ class RasterTest(unittest.TestCase):
             befehle([self.bild()], 15)
         with self.assertRaises(DruckFehler):
             befehle([], 18)
+
+    def test_ausgleich_vorne_setzt_leere_zeilen_davor(self):
+        from druckweg_raster import etikett_befehle
+
+        d = etikett_befehle(self.bild(), 18, True, True, vorne_punkte=7)
+        # Druckinformation zählt die 7 leeren Zeilen mit: 5 + 7 = 12
+        self.assertEqual(bytes([12, 0, 0, 0]), d[7:11])
+        # Raster beginnt mit 7 + 1 leeren Zeilen (Spalte 0 des Bildes ist leer), dann «G»
+        raster = d[d.index(b"M\x02") + 2:]
+        self.assertTrue(raster.startswith(b"Z" * 8 + b"G"))
+
+    def test_kurze_etiketten_auf_mindestlaenge_beidseitig(self):
+        from druckweg_raster import etikett_befehle, polster
+
+        # «Nur QR» 18 mm: 112 px Bild + 2 × 14 Rand = 140; Mindestlänge 26 mm = 184 px → 44 fehlen
+        self.assertEqual((22, 22), polster(112, 14, 0, mm_zu_px(26)))
+        self.assertEqual((22, 23), polster(111, 14, 0, mm_zu_px(26)))
+        # Lange Etiketten bleiben, wie sie sind
+        self.assertEqual((0, 0), polster(280, 14, 0, mm_zu_px(26)))
+        self.assertEqual((5, 0), polster(280, 14, 5, mm_zu_px(26)))
+
+        d = etikett_befehle(self.bild(), 18, True, True, rand_punkte=14, mindest_punkte=40)
+        # 5 Bildzeilen + 2 × 14 Rand = 33 → 7 fehlen: 3 vorne, 4 hinten → 12 Rasterzeilen
+        self.assertEqual(bytes([12, 0, 0, 0]), d[7:11])
+        raster = d[d.index(b"M\x02") + 2:]
+        self.assertTrue(raster.startswith(b"Z" * 4 + b"G"))  # 3 Polster + leere Bildspalte 0
+        self.assertTrue(raster.endswith(b"Z" * 6 + b"\x1a"))  # 2 leere Bildspalten + 4 Polster
+
+    def test_teile_pro_etikett_mit_schnitt(self):
+        from druckweg_raster import KOPF, befehle, schnitt_text, teile
+
+        t = teile([self.bild(), self.bild()], 18, "kette")
+        self.assertEqual(2, len(t))
+        self.assertTrue(t[0].endswith(b"\x0c"))
+        self.assertTrue(t[1].endswith(b"\x1a"))
+        self.assertEqual(KOPF + t[0] + t[1], befehle([self.bild(), self.bild()], 18, "kette"))
+        self.assertEqual("Schnitt (0C, Halbschnitt angefordert)", schnitt_text(False, 0x0C))
+        self.assertEqual("Vollschnitt + Auswurf (1A)", schnitt_text(True, 0x0C))
+
+
+class UsbStatusTest(unittest.TestCase):
+    # Echte Antwort des PT-P710BT von PC-Buero (10.12.2026): 18 mm, laminiert, keine Fehler
+    ANTWORT = bytes.fromhex("80 20 42 30 76 30 00 00 00 00 12 01 00 00 00 00 "
+                            "00 00 00 00 00 00 00 00 01 08 00 00 00 00 00 00")
+
+    def test_status_lesen(self):
+        from usb_drucker import ART_ANTWORT, PtStatus
+
+        s = PtStatus.lesen(self.ANTWORT)
+        self.assertEqual(0x76, s.modell)
+        self.assertEqual(18, s.band_mm)
+        self.assertEqual(ART_ANTWORT, s.art)
+        self.assertEqual([], s.fehler)
+        self.assertEqual("18 mm, laminiert", s.text())
+
+    def test_fehler_und_druck_fertig(self):
+        from usb_drucker import ART_DRUCK_FERTIG, PtStatus
+
+        roh = bytearray(self.ANTWORT)
+        roh[9] = 0x10  # Deckel offen
+        self.assertEqual(["Deckel offen"], PtStatus.lesen(bytes(roh)).fehler)
+        roh = bytearray(self.ANTWORT)
+        roh[8], roh[10], roh[11] = 0x01, 0, 0
+        self.assertEqual("kein Band", PtStatus.lesen(bytes(roh)).text())
+        roh = bytearray(self.ANTWORT)
+        roh[18] = ART_DRUCK_FERTIG
+        self.assertIn("Druck fertig", PtStatus.lesen(bytes(roh)).kurz())
+
+    def test_unvollstaendig(self):
+        from usb_drucker import PtStatus
+
+        self.assertIsNone(PtStatus.lesen(self.ANTWORT[:20]))
+        self.assertIsNone(PtStatus.lesen(b"\x00" * 32))
+
+    def meldung(self, art, phase=1):
+        from usb_drucker import PtStatus
+
+        roh = bytearray(self.ANTWORT)
+        roh[18], roh[19] = art, phase
+        return PtStatus.lesen(bytes(roh))
+
+    def test_fertig_meldungen_waehrend_des_sendens_zaehlen_mit(self):
+        """Auftrag #5 (10.12.): 3 × «Druck fertig» kamen schon beim Senden, nur 1 danach."""
+        from druckweg_raster import RasterDruckweg
+        from usb_drucker import ART_DRUCK_FERTIG, ART_PHASENWECHSEL
+
+        class FalscheUsb:
+            def __init__(self, meldungen):
+                self.meldungen = list(meldungen)
+
+            def status_lesen(self, timeout_s):
+                return self.meldungen.pop(0) if self.meldungen else None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            weg = RasterDruckweg(konfig_modul.laden(Path(tmp) / "fehlt.ini"))
+        weg._fertig, weg._phase = 0, None
+        beim_senden = [self.meldung(ART_PHASENWECHSEL), self.meldung(ART_DRUCK_FERTIG),
+                       self.meldung(ART_PHASENWECHSEL, 0)] * 3
+        weg._meldungen_lesen(FalscheUsb(beim_senden))
+        self.assertEqual(3, weg._fertig)
+
+        start = time.monotonic()
+        with self.assertLogs("agent.raster", "INFO") as logs:
+            weg._warten(FalscheUsb([self.meldung(ART_DRUCK_FERTIG)]), 4)
+        self.assertLess(time.monotonic() - start, 1)  # nicht 8 s auf Ruhe warten
+        self.assertIn("alle 4 Etiketten fertig", logs.output[-1])
+
+    def test_ohne_windows_keine_geraete(self):
+        import usb_drucker
+
+        if sys.platform != "win32":
+            self.assertEqual([], usb_drucker.geraete())
+
+
+class SpoolerTextTest(unittest.TestCase):
+    def test_meldungen_unterscheiden(self):
+        from gemeinsam import spooler_fehler_text
+
+        class WinFehler(Exception):
+            def __init__(self, code, text):
+                super().__init__(code, "OpenPrinter", text)
+                self.winerror, self.strerror = code, text
+
+        self.assertIn("Druckwarteschlange läuft nicht", spooler_fehler_text(WinFehler(1722, "RPC-Server nicht verfügbar")))
+        self.assertIn("nicht installiert", spooler_fehler_text(WinFehler(1801, "Ungültiger Druckername"), "PT"))
+        self.assertIn("Fehler 5", spooler_fehler_text(WinFehler(5, "Zugriff verweigert"), "PT"))
 
 if __name__ == "__main__":
     unittest.main()

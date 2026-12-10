@@ -63,6 +63,16 @@ class AgentAuftraege
         $grenze = now()->subSeconds(config('etiketten.claim_timeout_s'));
         $max = config('etiketten.max_versuche');
 
+        // Teststreifen nie automatisch nochmals drucken: Einzeltest, Ergebnis unklar → fehlgeschlagen
+        PrintJob::where('status', PrintJob::PRINTING)
+            ->where('claimed_at', '<', $grenze)
+            ->where('vorlage', 'test')
+            ->update([
+                'status' => PrintJob::FAILED,
+                'fehler' => 'Teststreifen: Der Druck-Agent hat sich nicht zurückgemeldet. Teststreifen werden nicht wiederholt.',
+                'finished_at' => now(),
+            ]);
+
         PrintJob::where('status', PrintJob::PRINTING)
             ->where('claimed_at', '<', $grenze)
             ->where('versuche', '>=', $max)
@@ -93,7 +103,14 @@ class AgentAuftraege
             return $auftrag;
         }
 
-        if ($auftrag->status !== PrintJob::PRINTING) {
+        // Späte Meldung: Der Auftrag war abgeholt, ist aber nach der Zeitüberschreitung schon
+        // zurückgestellt oder als fehlgeschlagen markiert. Der Agent weiss es besser:
+        // «done» oder «failed» übernehmen, damit er nicht nochmals gedruckt wird.
+        $verspaetet = $auftrag->versuche > 0
+            && in_array($auftrag->status, [PrintJob::PENDING, PrintJob::FAILED], true)
+            && in_array($status, ['done', 'failed'], true);
+
+        if (! $verspaetet && $auftrag->status !== PrintJob::PRINTING) {
             throw new ActionException("Auftrag #{$auftrag->id} ist nicht in Arbeit (Status: {$auftrag->status}).", 409);
         }
 

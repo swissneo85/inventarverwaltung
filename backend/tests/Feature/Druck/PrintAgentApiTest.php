@@ -206,6 +206,63 @@ class PrintAgentApiTest extends TestCase
         $this->assertStringContainsString('nicht zurückgemeldet', $auftrag->fehler);
     }
 
+    public function test_teststreifen_wird_nach_zeitueberschreitung_nicht_wiederholt(): void
+    {
+        $test = app(DruckauftragErstellen::class)->teststreifen(User::factory()->create(['role' => 'editor']), 24);
+        $this->agent('jobs/claim')->assertJsonPath('data.auftrag.id', $test->id);
+
+        $this->travel(config('etiketten.claim_timeout_s') + 10)->seconds();
+
+        $this->agent('jobs/claim')->assertNoContent();
+        $test->refresh();
+        $this->assertSame('failed', $test->status);
+        $this->assertStringContainsString('nicht wiederholt', $test->fehler);
+    }
+
+    public function test_spaete_done_meldung_verhindert_zweiten_druck(): void
+    {
+        $item = Item::factory()->create();
+        $auftrag = $this->auftrag([['item', $item]]);
+        $this->agent('jobs/claim')->assertOk();
+
+        // Meldung kommt erst nach der Zeitüberschreitung, der Auftrag ist schon zurückgestellt
+        $this->travel(config('etiketten.claim_timeout_s') + 10)->seconds();
+        app(AgentAuftraege::class)->abgelaufeneZuruecksetzen();
+        $this->assertSame('pending', $auftrag->fresh()->status);
+
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'done'])->assertOk()->assertJsonPath('data.status', 'done');
+        $this->assertNotNull($item->fresh()->etikett_gedruckt_am);
+        $this->agent('jobs/claim')->assertNoContent();
+    }
+
+    public function test_spaete_meldung_nach_endgueltigem_timeout(): void
+    {
+        $auftrag = $this->auftrag([['item', Item::factory()->create()]]);
+        for ($i = 0; $i < config('etiketten.max_versuche'); $i++) {
+            $this->agent('jobs/claim')->assertOk();
+            $this->travel(config('etiketten.claim_timeout_s') + 10)->seconds();
+        }
+        app(AgentAuftraege::class)->abgelaufeneZuruecksetzen();
+        $this->assertSame('failed', $auftrag->fresh()->status);
+
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'done'])->assertOk()->assertJsonPath('data.status', 'done');
+    }
+
+    public function test_spaete_failed_meldung_stellt_nicht_zurueck(): void
+    {
+        $auftrag = $this->auftrag([['item', Item::factory()->create()]]);
+        $this->agent('jobs/claim')->assertOk();
+        $this->travel(config('etiketten.claim_timeout_s') + 10)->seconds();
+        app(AgentAuftraege::class)->abgelaufeneZuruecksetzen();
+
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'failed', 'meldung' => 'Am PC abgebrochen'])->assertOk();
+        $this->assertSame('failed', $auftrag->fresh()->status);
+        $this->agent('jobs/claim')->assertNoContent();
+
+        // «zurueck» auf einen nicht laufenden Auftrag bleibt abgelehnt
+        $this->agent("jobs/{$auftrag->id}/result", ['status' => 'zurueck'])->assertStatus(409);
+    }
+
     public function test_done_setzt_etikett_gedruckt_am(): void
     {
         $item = Item::factory()->create();
