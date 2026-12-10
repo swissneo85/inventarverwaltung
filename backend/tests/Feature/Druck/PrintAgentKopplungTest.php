@@ -161,7 +161,7 @@ class PrintAgentKopplungTest extends TestCase
         $this->actingAsRole('editor');
         $this->patchJson("/api/print/agents/{$agent->id}/band", ['bandbreite' => 12])->assertOk()
             ->assertJsonPath('data.bandbreite', 12)->assertJsonPath('data.bandbreite_quelle', 'eingestellt');
-        $this->patchJson("/api/print/agents/{$agent->id}/band", ['bandbreite' => 9])->assertUnprocessable();
+        $this->patchJson("/api/print/agents/{$agent->id}/band", ['bandbreite' => 6])->assertUnprocessable();
 
         // Der Agent meldet kein Band: es gilt das eingestellte
         $this->agent('heartbeat')->assertJsonPath('data.bandbreite', 12);

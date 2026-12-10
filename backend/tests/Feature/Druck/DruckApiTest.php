@@ -105,7 +105,7 @@ class DruckApiTest extends TestCase
         $this->actingAsRole('editor');
         $item = Item::factory()->create();
 
-        $this->postJson('/api/print/preview', ['vorlage' => 'nur_qr', 'bandbreite' => 9, 'eintraege' => [['art' => 'item', 'id' => $item->id]]])
+        $this->postJson('/api/print/preview', ['vorlage' => 'nur_qr', 'bandbreite' => 6, 'eintraege' => [['art' => 'item', 'id' => $item->id]]])
             ->assertUnprocessable()->assertJsonValidationErrors('bandbreite');
     }
 
