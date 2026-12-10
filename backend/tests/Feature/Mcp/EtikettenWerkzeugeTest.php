@@ -182,7 +182,7 @@ class EtikettenWerkzeugeTest extends McpTestCase
             ->assertHasErrors();
         InventarServer::actingAs($user)->tool(EtikettenDrucken::class, [])
             ->assertHasErrors(['Bitte kennungen angeben']);
-        InventarServer::actingAs($user)->tool(EtikettenDrucken::class, ['kennungen' => ['I1'], 'bandbreite' => 9])
+        InventarServer::actingAs($user)->tool(EtikettenDrucken::class, ['kennungen' => ['I1'], 'bandbreite' => 6])
             ->assertHasErrors(['Bandbreite nicht unterstützt']);
 
         $this->assertSame(0, PrintJob::count());

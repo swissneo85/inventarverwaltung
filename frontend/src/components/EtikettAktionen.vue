@@ -70,7 +70,7 @@ const laedt = ref(false)
 const druckt = ref(false)
 
 const kennung = computed(() => ({ item: 'I', box: 'B', room: 'R' }[props.art]) + props.id)
-const bandbreiten = computed(() => status.value?.bandbreiten || [12, 18, 24])
+const bandbreiten = computed(() => status.value?.bandbreiten || [9, 12, 18, 24])
 
 function zurListe() {
   zurDruckliste([{ art: props.art, id: props.id }])

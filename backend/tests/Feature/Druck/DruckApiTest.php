@@ -31,7 +31,7 @@ class DruckApiTest extends TestCase
             ->assertJsonPath('data.agent.online', true)
             ->assertJsonPath('data.agent.bandbreite', 12)
             ->assertJsonPath('data.standard_bandbreite', 12)
-            ->assertJsonPath('data.bandbreiten', [12, 18, 24]);
+            ->assertJsonPath('data.bandbreiten', [9, 12, 18, 24]);
     }
 
     public function test_agent_mit_altem_heartbeat_ist_offline(): void
@@ -105,7 +105,7 @@ class DruckApiTest extends TestCase
         $this->actingAsRole('editor');
         $item = Item::factory()->create();
 
-        $this->postJson('/api/print/preview', ['vorlage' => 'nur_qr', 'bandbreite' => 9, 'eintraege' => [['art' => 'item', 'id' => $item->id]]])
+        $this->postJson('/api/print/preview', ['vorlage' => 'nur_qr', 'bandbreite' => 6, 'eintraege' => [['art' => 'item', 'id' => $item->id]]])
             ->assertUnprocessable()->assertJsonValidationErrors('bandbreite');
     }
 
@@ -173,6 +173,17 @@ class DruckApiTest extends TestCase
         $this->assertSame('test', $auftrag->vorlage);
         $this->assertSame(['RZ 0', 'RZ 1', 'RZ 2', null], $auftrag->items->pluck('override_text')->all());
         $this->assertSame(['I145', 'I145', 'I145', 'I145'], $auftrag->items->pluck('kennung')->all());
+    }
+
+    public function test_teststreifen_auf_9_mm(): void
+    {
+        $this->actingAsRole('editor');
+
+        $this->postJson('/api/print/test', ['bandbreite' => 9])->assertCreated();
+
+        $auftrag = PrintJob::with('items')->sole();
+        $this->assertSame(9, $auftrag->bandbreite);
+        $this->assertSame([50, 50, 50, 50], $auftrag->items->pluck('hoehe_px')->all());
     }
 
     public function test_filter_ohne_etikett(): void

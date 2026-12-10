@@ -47,7 +47,7 @@ class EtikettRendererTest extends TestCase
 
     public function test_qr_module_sind_pixelgenau_gezeichnet_mit_ruhezone(): void
     {
-        foreach ([12, 18, 24] as $band) {
+        foreach ([9, 12, 18, 24] as $band) {
             $e = $this->renderer->render(new Etikettinhalt('B12'), 'qr_kennung', $band);
             $matrix = $this->renderer->qrMatrix('B12');
             [$pixel, $breite] = $this->pixel($e);
@@ -78,7 +78,7 @@ class EtikettRendererTest extends TestCase
 
     public function test_nur_qr_ist_zentriert(): void
     {
-        foreach ([12, 18, 24] as $band) {
+        foreach ([9, 12, 18, 24] as $band) {
             $e = $this->renderer->render(new Etikettinhalt('I145'), 'nur_qr', $band);
             [$links, $rechts, $oben, $unten] = $this->raender($e);
 
@@ -149,6 +149,21 @@ class EtikettRendererTest extends TestCase
 
         $this->assertSame('qr_kennung', $e->vorlage);
         $this->assertSame(['I1'], $e->zeilen);
+    }
+
+    public function test_9_mm_nur_kennung_und_modul_2_px_bei_jeder_ruhezone(): void
+    {
+        $e = $this->renderer->render(new Etikettinhalt('I1234', ['Bohrmaschine']), 'qr_angaben', 9);
+        $this->assertSame('qr_kennung', $e->vorlage);
+        $this->assertSame(['I1234'], $e->zeilen);
+        $this->assertSame(50, $e->hoehe);
+
+        // 50 px: 21, 23 oder 25 Module → immer 2 px; Ruhezone 2 (Standard) kostet nichts
+        foreach ([0, 1, 2] as $rz) {
+            $qr = $this->renderer->render(new Etikettinhalt('I145'), 'nur_qr', 9, ['ruhezone' => $rz]);
+            $this->assertSame(2, $qr->qr['modul'], "Ruhezone {$rz}");
+        }
+        $this->assertSame(2, config('etiketten.baender.9.ruhezone'));
     }
 
     public function test_kleinere_ruhezone_gibt_groessere_module(): void

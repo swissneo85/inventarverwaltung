@@ -141,7 +141,7 @@ const bandbreite = ref(24)
 const testBand = ref(12)
 const testKennung = ref('I145')
 
-const bandbreiten = computed(() => status.value?.bandbreiten || [12, 18, 24])
+const bandbreiten = computed(() => status.value?.bandbreiten || [9, 12, 18, 24])
 const gesamtMm = computed(() => Math.round(etiketten.value.reduce((s, e) => s + e.breite_mm, 0)))
 
 function datum(iso) {
