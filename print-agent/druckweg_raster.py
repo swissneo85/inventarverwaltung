@@ -1,12 +1,16 @@
 """
-Druckweg «raster» (Standard): Brother-Rasterbefehle direkt an den Drucker.
+Druckweg «raster» (Standard): Brother-Rasterbefehle direkt über USB an den Drucker.
 
-Die Daten gehen als RAW-Druckauftrag über die Windows-Warteschlange zum Drucker, am
-Treiber vorbei. So steuert der Agent selbst, was der Treiber (PT-P710BT) nicht anbietet:
+Seit Agent 2.0.2 am Windows-Spooler vorbei (usb_drucker.py): Als RAW-Auftrag über die
+Warteschlange brachte der Auftrag den Spooler zum Absturz, und Windows druckte ihn nach jedem
+Neustart nochmals. Über USB gibt es keine Warteschlange, die etwas wiederholen könnte, und der
+Drucker meldet selbst, wann ein Etikett fertig ist.
+
+So steuert der Agent selbst, was der Treiber (PT-P710BT) nicht anbietet:
 - Halbschnitt zwischen den Etiketten, Vollschnitt nach dem letzten
 - kein Kettendruck: Das letzte Etikett wird ausgeworfen und abgeschnitten
 - exakte Länge: jede Rasterzeile ist eine Pixelspalte des PNGs vom Server (180 dpi)
-Die Einstellungen im Brother-Treiber (Vollschnitt, Fortlaufender Druck, Halbton) spielen keine Rolle.
+Die Einstellungen im Brother-Treiber spielen keine Rolle.
 
 Befehle laut Brother «Software Developer's Manual – Raster Command Reference
 PT-E550W/PT-P750W/PT-P710BT»:
@@ -18,14 +22,14 @@ PT-E550W/PT-P750W/PT-P710BT»:
 
 Druckkopf 128 Punkte; bedruckbarer Bereich je Band mittig: 12 mm 70 Punkte ab Punkt 29,
 18 mm 112 ab 8, 24 mm 128 ab 0 (gleiche Höhen, in denen der Server rendert).
-
-Lässt die Warteschlange keine RAW-Daten zu, druckt dieser Weg über den Windows-Treiber (GDI).
 """
 
 import logging
 import struct
+import threading
+import time
 
-from gemeinsam import DruckFehler, Druckerstatus, NichtBereit, mm_zu_px
+from gemeinsam import DruckFehler, Druckerstatus, NichtBereit, mm_zu_px, px_zu_mm
 
 log = logging.getLogger("agent.raster")
 
@@ -49,6 +53,13 @@ K_KEIN_KETTENDRUCK = 0x08
 
 # ESC i z n1: gültige Felder (Bit 7 = Wiederherstellung, Bit 2 = Bandbreite prüfen)
 PI_GUELTIG = 0x80 | 0x04
+
+KOPF = b"\x00" * 100 + b"\x1b@" + b"\x1bia\x01"  # Invalidate, Initialize, Rastermodus
+RUECKSETZEN = b"\x00" * 100 + b"\x1b@"
+
+
+class Abgebrochen(DruckFehler):
+    """Am PC abgebrochen (Tray → Druck abbrechen). Wird als «failed» gemeldet, nie wiederholt."""
 
 
 def rasterzeilen(bild, band: int, drehen: bool = False, spiegeln: bool = False) -> list:
@@ -77,115 +88,258 @@ def rasterzeilen(bild, band: int, drehen: bool = False, spiegeln: bool = False) 
     return zeilen
 
 
-def befehle(bilder: list, band: int, schnitt: str = "kette", rand_punkte: int = 14,
-            modus_m: int = MODUS_AUTO_SCHNITT, k_kette: int = K_HALBSCHNITT | K_KEIN_KETTENDRUCK,
-            k_einzeln: int = K_KEIN_KETTENDRUCK, drehen: bool = False, spiegeln: bool = False) -> bytes:
-    """Ganzer Druckauftrag (alle Etiketten eines Streifens) als Rasterbefehle."""
-    if not bilder:
-        raise DruckFehler("Keine Etiketten im Auftrag.")
-    k = k_einzeln if schnitt == "einzeln" else k_kette
+def schnitt_text(letztes: bool, k: int) -> str:
+    """Was der Drucker nach dem Etikett schneidet, für das Log."""
+    if letztes:
+        return "Vollschnitt + Auswurf (1A)" if k & K_KEIN_KETTENDRUCK else "Vollschnitt, bleibt im Drucker (1A, Kettendruck)"
+    return "Halbschnitt (0C)" if k & K_HALBSCHNITT else "Vollschnitt (0C)"
 
-    daten = bytearray(b"\x00" * 100)  # Invalidate
-    daten += b"\x1b@"  # Initialize
-    daten += b"\x1bia\x01"  # Rastermodus
-    for i, bild in enumerate(bilder):
-        zeilen = rasterzeilen(bild, band, drehen, spiegeln)
-        letztes = i == len(bilder) - 1
-        # Druckinformation: Felder, Medientyp (0 = nicht prüfen), Breite mm, Länge 0 (Endlosband),
-        # Anzahl Rasterzeilen (4 Byte), Seite (0 = erste, 1 = weitere), 0
-        daten += b"\x1biz" + bytes([PI_GUELTIG, 0x00, band, 0x00]) + struct.pack("<I", len(zeilen)) \
-            + bytes([0 if i == 0 else 1, 0x00])
-        daten += b"\x1biM" + bytes([modus_m])
-        daten += b"\x1biA\x01"  # nach jedem Etikett schneiden (halb bzw. ganz)
-        daten += b"\x1biK" + bytes([k])
-        daten += b"\x1bid" + struct.pack("<H", rand_punkte)
-        daten += b"M\x02"  # TIFF (PackBits)
-        for zeile in zeilen:
-            if any(zeile):
-                # PackBits ohne Wiederholungen: Kopf 15 = 16 Bytes folgen unverändert
-                daten += b"G" + struct.pack("<H", ZEILE_BYTES + 1) + bytes([ZEILE_BYTES - 1]) + zeile
-            else:
-                daten += b"Z"  # leere Zeile
-        daten += b"\x1a" if letztes else b"\x0c"
+
+def etikett_befehle(bild, band: int, erstes: bool, letztes: bool, rand_punkte: int = 14, vorne_punkte: int = 0,
+                    modus_m: int = MODUS_AUTO_SCHNITT, k: int = K_HALBSCHNITT | K_KEIN_KETTENDRUCK,
+                    drehen: bool = False, spiegeln: bool = False) -> bytes:
+    """Ein Etikett. vorne_punkte = leere Rasterzeilen davor (Rand-Ausgleich, damit «Nur QR» mittig sitzt)."""
+    zeilen = [bytes(ZEILE_BYTES)] * vorne_punkte + rasterzeilen(bild, band, drehen, spiegeln)
+    # Druckinformation: Felder, Medientyp (0 = nicht prüfen), Breite mm, Länge 0 (Endlosband),
+    # Anzahl Rasterzeilen (4 Byte), Seite (0 = erste, 1 = weitere), 0
+    daten = bytearray(b"\x1biz" + bytes([PI_GUELTIG, 0x00, band, 0x00]) + struct.pack("<I", len(zeilen))
+                      + bytes([0 if erstes else 1, 0x00]))
+    daten += b"\x1biM" + bytes([modus_m])
+    daten += b"\x1biA\x01"  # nach jedem Etikett schneiden (halb bzw. ganz)
+    daten += b"\x1biK" + bytes([k])
+    daten += b"\x1bid" + struct.pack("<H", rand_punkte)
+    daten += b"M\x02"  # TIFF (PackBits)
+    for zeile in zeilen:
+        if any(zeile):
+            # PackBits ohne Wiederholungen: Kopf 15 = 16 Bytes folgen unverändert
+            daten += b"G" + struct.pack("<H", ZEILE_BYTES + 1) + bytes([ZEILE_BYTES - 1]) + zeile
+        else:
+            daten += b"Z"  # leere Zeile
+    daten += b"\x1a" if letztes else b"\x0c"
     return bytes(daten)
 
 
-class RawNichtMoeglich(Exception):
-    """Die Druckwarteschlange nimmt keine RAW-Daten an."""
+def befehle(bilder: list, band: int, schnitt: str = "kette", rand_punkte: int = 14,
+            modus_m: int = MODUS_AUTO_SCHNITT, k_kette: int = K_HALBSCHNITT | K_KEIN_KETTENDRUCK,
+            k_einzeln: int = K_KEIN_KETTENDRUCK, drehen: bool = False, spiegeln: bool = False,
+            vorne_punkte: int = 0) -> bytes:
+    """Ganzer Streifen als ein Datenblock (Tests, Diagnose)."""
+    return KOPF + b"".join(teile(bilder, band, schnitt, rand_punkte, modus_m, k_kette, k_einzeln,
+                                 drehen, spiegeln, vorne_punkte))
+
+
+def teile(bilder: list, band: int, schnitt: str = "kette", rand_punkte: int = 14,
+          modus_m: int = MODUS_AUTO_SCHNITT, k_kette: int = K_HALBSCHNITT | K_KEIN_KETTENDRUCK,
+          k_einzeln: int = K_KEIN_KETTENDRUCK, drehen: bool = False, spiegeln: bool = False,
+          vorne_punkte: int = 0) -> list:
+    """Befehle pro Etikett (ohne KOPF). Zwischen zwei Teilen kann der Agent sauber abbrechen."""
+    if not bilder:
+        raise DruckFehler("Keine Etiketten im Auftrag.")
+    k = k_einzeln if schnitt == "einzeln" else k_kette
+    n = len(bilder)
+    return [etikett_befehle(b, band, i == 0, i == n - 1, rand_punkte, vorne_punkte, modus_m, k, drehen, spiegeln)
+            for i, b in enumerate(bilder)]
 
 
 class RasterDruckweg:
-    name = "Raster (direkt)"
+    name = "Raster (direkt über USB)"
 
-    def __init__(self, konfig):
-        from druckweg_gdi import GdiDruckweg
-
-        self.gdi = GdiDruckweg(konfig)  # Status und Rückfall
-        self.drucker = self.gdi.drucker
+    def __init__(self, konfig, drucker_name=None):
+        self.drucker = drucker_name or "Brother P-touch (USB)"
         self.rand_punkte = mm_zu_px(konfig.getfloat("raster", "rand_mm", fallback=2.0))
+        self.vorne_punkte = mm_zu_px(konfig.getfloat("raster", "ausgleich_vorne_mm", fallback=0.0))
         self.modus_m = int(konfig.get("raster", "modus_m", fallback=hex(MODUS_AUTO_SCHNITT)), 0)
         self.k_kette = int(konfig.get("raster", "k_kette", fallback=hex(K_HALBSCHNITT | K_KEIN_KETTENDRUCK)), 0)
         self.k_einzeln = int(konfig.get("raster", "k_einzeln", fallback=hex(K_KEIN_KETTENDRUCK)), 0)
         self.drehen = konfig.getboolean("raster", "drehen", fallback=False)
         self.spiegeln = konfig.getboolean("raster", "spiegeln", fallback=False)
-        self.raw_geht = True
+        self.status_intervall_s = konfig.getfloat("raster", "status_intervall_s", fallback=30)
+        self.abbruch = threading.Event()
+        self._letzter_status = None  # (Zeitpunkt, Druckerstatus)
 
+    # ── Status ────────────────────────────────────────────────────────────
     def status(self) -> Druckerstatus:
-        return self.gdi.status()
+        """
+        Gerät da? (billig, jedes Mal) und Drucker-Status (Band, Fehler) höchstens alle
+        status_intervall_s. Die Abfrage setzt den Drucker zurück, darum nie, während Windows
+        gerade etwas anderes (P-touch Editor) an ihn schickt.
+        """
+        import usb_drucker
 
-    def drucken(self, auftrag: dict, bilder: list) -> None:
-        if not self.raw_geht:
-            return self.gdi.drucken(auftrag, bilder)
-        daten = befehle(bilder, int(auftrag["bandbreite"]), auftrag.get("schnitt", "kette"), self.rand_punkte,
-                        self.modus_m, self.k_kette, self.k_einzeln, self.drehen, self.spiegeln)
         try:
-            self._senden(f"Inventar #{auftrag['id']}", daten)
-        except RawNichtMoeglich as e:
-            log.warning("%s Drucke ab jetzt über den Windows-Treiber (ohne Halbschnitt).", e)
-            self.raw_geht = False
-            self.gdi.drucken(auftrag, bilder)
+            pfade = usb_drucker.geraete()
+        except usb_drucker.UsbFehler as e:
+            return Druckerstatus(False, None, str(e))
+        if not pfade:
+            self._letzter_status = None
+            return Druckerstatus(False, None, "Drucker aus oder nicht per USB verbunden")
 
-    def _senden(self, titel: str, daten: bytes) -> None:
-        import pywintypes
+        jetzt = time.monotonic()
+        if self._letzter_status and self._letzter_status[1].bereit \
+                and jetzt - self._letzter_status[0] < self.status_intervall_s:
+            return self._letzter_status[1]
+        if spooler_druckt(self.drucker):
+            return Druckerstatus(False, None, "belegt: Windows druckt gerade etwas anderes auf diesen Drucker")
+        try:
+            with usb_drucker.UsbVerbindung(pfade[0]) as usb:
+                pt = usb.status_abfragen()
+        except usb_drucker.UsbFehler as e:
+            return Druckerstatus(False, None, f"Drucker nicht erreichbar: {e}")
+        if pt.fehler or not pt.band_mm:
+            status = Druckerstatus(False, pt.band_mm, f"Drucker: {pt.text()}")
+        else:
+            status = Druckerstatus(True, pt.band_mm, f"bereit, {pt.text()}")
+        self._letzter_status = (jetzt, status)
+        return status
+
+    def abbrechen(self) -> None:
+        self.abbruch.set()
+
+    # ── Drucken ───────────────────────────────────────────────────────────
+    def drucken(self, auftrag: dict, bilder: list) -> None:
+        import usb_drucker
+
+        self.abbruch.clear()
+        self._letzter_status = None  # danach frisch abfragen
+        band = int(auftrag["bandbreite"])
+        schnitt = auftrag.get("schnitt", "kette")
+        k = self.k_einzeln if schnitt == "einzeln" else self.k_kette
+        stuecke = teile(bilder, band, schnitt, self.rand_punkte, self.modus_m, self.k_kette, self.k_einzeln,
+                        self.drehen, self.spiegeln, self.vorne_punkte)
+        kennungen = auftrag.get("kennungen") or [""] * len(bilder)
+        n = len(stuecke)
+
+        try:
+            pfade = usb_drucker.geraete()
+        except usb_drucker.UsbFehler as e:
+            raise NichtBereit(str(e)) from e
+        if not pfade:
+            raise NichtBereit("Drucker aus oder nicht per USB verbunden")
+        if spooler_druckt(self.drucker):
+            raise NichtBereit("Windows druckt gerade etwas anderes auf diesen Drucker")
+
+        try:
+            usb = usb_drucker.UsbVerbindung(pfade[0])
+        except usb_drucker.UsbFehler as e:
+            raise NichtBereit(str(e)) from e
+        with usb:
+            # 1. Zurücksetzen und prüfen: nichts senden, wenn der Drucker nicht kann
+            try:
+                pt = usb.status_abfragen()
+            except usb_drucker.UsbFehler as e:
+                raise NichtBereit(f"Drucker antwortet nicht: {e}") from e
+            log.info("Drucker vor dem Druck: %s", pt.kurz())
+            if pt.fehler:
+                raise NichtBereit(f"Drucker: {pt.text()}")
+            if pt.band_mm != band:
+                raise NichtBereit(f"Eingelegt ist {pt.text()}, der Auftrag ist für {band} mm")
+
+            # 2. Senden, Etikett für Etikett
+            log.info("Streifen: %d Etiketten, %d mm, Schnitt «%s», ESC i M %#04x, ESC i A 01, ESC i K %#04x, "
+                     "Rand %d Punkte, vorne %d Punkte", n, band, schnitt, self.modus_m, k, self.rand_punkte,
+                     self.vorne_punkte)
+            try:
+                usb.schreiben(KOPF)
+                for i, (stueck, bild) in enumerate(zip(stuecke, bilder)):
+                    if self.abbruch.is_set():
+                        raise Abgebrochen(f"Am PC abgebrochen, {i} von {n} Etiketten gesendet")
+                    usb.schreiben(stueck)
+                    log.info("Etikett %d/%d %s: %.1f mm (%d px), danach %s", i + 1, n, kennungen[i],
+                             px_zu_mm(bild.width + self.vorne_punkte), bild.width,
+                             schnitt_text(i == n - 1, k))
+                    self._meldungen_lesen(usb, 0.05)
+                # 3. Warten, bis der Drucker fertig meldet
+                self._warten(usb, n)
+            except DruckFehler:  # auch Abgebrochen
+                self._ruecksetzen(usb)
+                raise
+            except usb_drucker.UsbFehler as e:
+                self._ruecksetzen(usb)
+                raise DruckFehler(f"Übertragung abgebrochen: {e}. Bitte Streifen prüfen.") from e
+
+    def _meldungen_lesen(self, usb, timeout_s: float):
+        """Liegt schon etwas an (z. B. Fehler während des Sendens)? Fehler → DruckFehler."""
+        pt = usb.status_lesen(timeout_s)
+        if pt:
+            self._auswerten(pt)
+        return pt
+
+    def _auswerten(self, pt) -> None:
+        import usb_drucker
+
+        log.info("Drucker meldet: %s", pt.kurz())
+        if pt.art in (usb_drucker.ART_FEHLER, usb_drucker.ART_AUS) or pt.fehler:
+            raise DruckFehler(f"Drucker meldet Fehler: {pt.text()}. Bitte Streifen prüfen.")
+
+    def _warten(self, usb, n: int) -> None:
+        """
+        Bis der Drucker n× «Druck fertig» meldet. Meldet er nur einen Teil und danach länger
+        nichts mehr, aber steht wieder auf «empfängt», gilt der Streifen als fertig (Warnung im Log).
+        Ohne jede Fertig-Meldung: Fehler, nie stillschweigend «gedruckt».
+        """
+        import usb_drucker
+
+        ende = time.monotonic() + 30 + 8 * n
+        fertig, phase, zuletzt = 0, None, time.monotonic()
+        while time.monotonic() < ende:
+            if self.abbruch.is_set():
+                raise Abgebrochen(f"Am PC abgebrochen, {fertig} von {n} Etiketten fertig")
+            pt = usb.status_lesen(0.5)
+            if pt is None:
+                if fertig and phase == 0 and time.monotonic() - zuletzt > 8:
+                    log.warning("Drucker meldete %d von %d Etiketten fertig und ist wieder bereit, gilt als fertig",
+                                fertig, n)
+                    return
+                continue
+            zuletzt = time.monotonic()
+            phase = pt.phase
+            self._auswerten(pt)
+            if pt.art == usb_drucker.ART_DRUCK_FERTIG:
+                fertig += 1
+                if fertig >= n:
+                    return
+        raise DruckFehler(f"Drucker hat das Ende nicht gemeldet ({fertig} von {n} Etiketten fertig). "
+                          "Bitte Streifen prüfen, der Auftrag wird nicht wiederholt.")
+
+    def _ruecksetzen(self, usb) -> None:
+        """Rest im Drucker verwerfen. Was er schon im Speicher hat, druckt er noch fertig."""
+        try:
+            usb.schreiben(RUECKSETZEN, 5)
+            log.info("Drucker zurückgesetzt")
+        except Exception as e:
+            log.warning("Drucker nicht zurückgesetzt: %s", e)
+
+    # ── Diagnose ──────────────────────────────────────────────────────────
+    def diagnose(self) -> list:
+        import usb_drucker
+
+        zeilen = [f"Rastermodus über USB: Rand {self.rand_punkte} Punkte, vorne {self.vorne_punkte} Punkte, "
+                  f"ESC i M {self.modus_m:#04x}, ESC i K Kette {self.k_kette:#04x} / einzeln {self.k_einzeln:#04x}, "
+                  f"drehen={self.drehen}, spiegeln={self.spiegeln}"]
+        try:
+            pfade = usb_drucker.geraete()
+        except usb_drucker.UsbFehler as e:
+            return zeilen + [f"USB-Geräte nicht lesbar: {e}"]
+        zeilen.append(f"Brother-USB-Geräte: {pfade or 'keine (Drucker aus oder nicht eingesteckt)'}")
+        if pfade and not spooler_druckt(self.drucker):
+            try:
+                with usb_drucker.UsbVerbindung(pfade[0]) as usb:
+                    pt = usb.status_abfragen()
+                zeilen.append(f"Status: {pt.kurz()}, Modell {pt.modell:#04x}, roh {pt.roh.hex(' ')}")
+            except usb_drucker.UsbFehler as e:
+                zeilen.append(f"Status nicht lesbar: {e}")
+        return zeilen
+
+
+def spooler_druckt(drucker: str) -> bool:
+    """Hat die Windows-Warteschlange gerade Aufträge für diesen Drucker? (Spooler aus → nein)"""
+    try:
         import win32print
 
+        h = win32print.OpenPrinter(drucker)
         try:
-            h = win32print.OpenPrinter(self.drucker)
-        except pywintypes.error as e:
-            raise NichtBereit(f"Drucker «{self.drucker}» lässt sich nicht öffnen: {e.strerror}") from e
-        try:
-            try:
-                win32print.StartDocPrinter(h, 1, (titel, None, "RAW"))
-            except pywintypes.error as e:
-                if e.winerror == 1804:  # ERROR_INVALID_DATATYPE
-                    raise RawNichtMoeglich("Die Druckwarteschlange nimmt keine RAW-Daten an.") from e
-                raise DruckFehler(f"Druckauftrag nicht gestartet: {e.strerror}") from e
-            try:
-                win32print.StartPagePrinter(h)
-                geschrieben = win32print.WritePrinter(h, daten)
-                win32print.EndPagePrinter(h)
-            finally:
-                win32print.EndDocPrinter(h)
-            if geschrieben != len(daten):
-                raise DruckFehler(f"Nur {geschrieben} von {len(daten)} Bytes an den Drucker übergeben.")
-            log.debug("%d Bytes Rasterdaten an «%s»", len(daten), self.drucker)
+            return bool(win32print.EnumJobs(h, 0, 10, 1))
         finally:
             win32print.ClosePrinter(h)
-
-    def diagnose(self) -> list:
-        import win32print
-
-        zeilen = [f"Rastermodus: Rand {self.rand_punkte} Punkte, ESC i M {self.modus_m:#04x}, "
-                  f"ESC i K Kette {self.k_kette:#04x} / einzeln {self.k_einzeln:#04x}, drehen={self.drehen}, spiegeln={self.spiegeln}"]
-        try:
-            h = win32print.OpenPrinter(self.drucker)
-            try:
-                info = win32print.GetPrinter(h, 2)
-            finally:
-                win32print.ClosePrinter(h)
-            zeilen.append(f"Warteschlange: Port {info['pPortName']}, Druckprozessor {info['pPrintProcessor']}, "
-                          f"Datentyp {info['pDatatype']}, Treiber {info['pDriverName']}")
-        except Exception as e:
-            zeilen.append(f"Warteschlange nicht lesbar: {e}")
-        zeilen.append("Rückfall über den Windows-Treiber:")
-        return zeilen + ["  " + z for z in self.gdi.diagnose()]
+    except Exception:
+        return False

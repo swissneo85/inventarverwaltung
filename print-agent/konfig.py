@@ -45,8 +45,10 @@ STANDARD = {
     },
     "raster": {
         "rand_mm": "2",
+        "ausgleich_vorne_mm": "0",
         "drehen": "false",
         "spiegeln": "false",
+        "status_intervall_s": "30",
     },
 }
 
@@ -72,13 +74,14 @@ VORLAGE = """\
 [drucker]
 ; Name wie unter «Drucker & Scanner» (Standard: erster Brother-PT-Drucker)
 ; name = Brother PT-P710BT
-; raster = Rasterbefehle direkt an den Drucker (Standard: Halbschnitt, Vollschnitt am Ende)
+; raster = Rasterbefehle direkt über USB an den Drucker (Standard: Halbschnitt, Vollschnitt am Ende,
+;          Band erkennt der Drucker selbst)
 ; gdi = Windows-Treiber (ohne Halbschnitt), bpac = Brother b-PAC SDK (braucht .lbx-Vorlagen)
 ; druckweg = raster
-; Eingelegtes Band fest einstellen (Standard: in der Web-App unter Druckliste wählen)
+; Eingelegtes Band fest einstellen (Standard: meldet der Drucker, sonst in der Web-App wählen)
 ; bandbreite = 24
-; Rand-Ausgleich in mm, damit «Nur QR» mittig sitzt (positiv = hinten Weiss anhängen,
-; negativ = vorne Weiss wegnehmen). «erstes» gilt fürs erste Etikett eines Streifens.
+; Alter Rand-Ausgleich (positiv = hinten Weiss anhängen, negativ = vorne Weiss wegnehmen).
+; Für «Nur QR» mittig besser [raster] ausgleich_vorne_mm.
 ; rand_korrektur_erstes_mm = 0
 ; rand_korrektur_mm = 0
 
@@ -98,6 +101,11 @@ VORLAGE = """\
 [raster]
 ; Vorschub vor und nach jedem Etikett in mm (mindestens 2)
 ; rand_mm = 2
+; «Nur QR» mittig: so viel Weiss VOR jedes Etikett (links). Teststreifen drucken, bei «Nur QR»
+; Rand links (a) und rechts (b) in mm messen, dann ausgleich_vorne_mm = b − a.
+; ausgleich_vorne_mm = 0
+; So oft (Sekunden) Band und Fehler beim Drucker abfragen, solange er bereit ist
+; status_intervall_s = 30
 ; Druck um 180° drehen bzw. spiegeln, falls der Drucker es falsch herum druckt
 ; drehen = false
 ; spiegeln = false

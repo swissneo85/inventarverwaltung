@@ -18,6 +18,7 @@ import argparse
 import base64
 import ctypes
 import io
+import json
 import logging
 import logging.handlers
 import os
@@ -33,10 +34,10 @@ import requests
 from PIL import Image
 
 import konfig as konfig_modul
-from gemeinsam import DruckFehler, Druckerstatus, NichtBereit, rand_korrigieren
+from gemeinsam import DruckFehler, Druckerstatus, NichtBereit, rand_korrigieren, spooler_fehler_text
 from kopplung import NichtGekoppelt, TokenSpeicher
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 EXE_NAME = "druck-agent.exe"
 GEFROREN = getattr(sys, "frozen", False)  # als exe (PyInstaller)
 log = logging.getLogger("agent")
@@ -44,6 +45,59 @@ log = logging.getLogger("agent")
 
 class KeinDrucker(Exception):
     """Kein Brother-P-touch-Drucker installiert (oder der eingestellte fehlt)."""
+
+
+class EndgueltigAbgelehnt(Exception):
+    """Server lehnt die Anfrage inhaltlich ab (404, 409, 422): nicht wiederholen."""
+
+
+# ── Auftragsbuch ──────────────────────────────────────────────────────────
+
+class Auftragsbuch:
+    """
+    Merkt sich, welche Aufträge dieser PC begonnen, gedruckt oder mit Fehler beendet hat.
+    Gibt der Server einen Auftrag nochmals aus (z. B. nach Zeitüberschreitung, weil die Meldung
+    nicht ankam), druckt der Agent ihn nicht ein zweites Mal. Ohne Pfad nur im Speicher (Tests).
+    """
+
+    BEGONNEN, GEDRUCKT, FEHLER = "begonnen", "gedruckt", "fehler"
+
+    def __init__(self, pfad: Path = None, max_eintraege: int = 500):
+        self.pfad = pfad
+        self.max_eintraege = max_eintraege
+        self.eintraege = {}
+        if pfad and pfad.exists():
+            try:
+                self.eintraege = json.loads(pfad.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                log.warning("Auftragsbuch nicht lesbar (%s), beginne neu", e)
+
+    def stand(self, auftrag_id):
+        """(Stand, Meldung) oder (None, None)."""
+        e = self.eintraege.get(str(auftrag_id))
+        return (e["stand"], e.get("meldung")) if e else (None, None)
+
+    def setzen(self, auftrag_id, stand: str, meldung: str = None) -> None:
+        self.eintraege[str(auftrag_id)] = {"stand": stand, "meldung": meldung, "zeit": time.time()}
+        self._speichern()
+
+    def entfernen(self, auftrag_id) -> None:
+        if self.eintraege.pop(str(auftrag_id), None):
+            self._speichern()
+
+    def _speichern(self) -> None:
+        if len(self.eintraege) > self.max_eintraege:
+            aelteste = sorted(self.eintraege, key=lambda k: self.eintraege[k]["zeit"])
+            for k in aelteste[:len(self.eintraege) - self.max_eintraege]:
+                del self.eintraege[k]
+        if not self.pfad:
+            return
+        try:
+            tmp = self.pfad.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.eintraege), encoding="utf-8")
+            os.replace(tmp, self.pfad)
+        except OSError as e:
+            log.warning("Auftragsbuch nicht gespeichert: %s", e)
 
 
 # ── Server ────────────────────────────────────────────────────────────────
@@ -71,6 +125,12 @@ class Server:
                 raise NichtGekoppelt(inhalt["kopplung"], meldung)
             # LAN-/Proxy-Prüfung oder zu viele Anfragen: Einstellung, nicht still weiter versuchen
             raise PermissionError(f"Server lehnt ab ({antwort.status_code}): {meldung}")
+        if antwort.status_code in (404, 409, 422):
+            try:
+                meldung = antwort.json().get("message")
+            except ValueError:
+                meldung = None
+            raise EndgueltigAbgelehnt(f"{antwort.status_code}: {meldung or antwort.text[:200]}")
         antwort.raise_for_status()
         return antwort
 
@@ -104,11 +164,12 @@ class Agent:
     bis ein Drucker da ist (z. B. später eingesteckt).
     """
 
-    def __init__(self, konfig, server: Server, speicher: TokenSpeicher, weg_fabrik):
+    def __init__(self, konfig, server: Server, speicher: TokenSpeicher, weg_fabrik, buch: Auftragsbuch = None):
         self.konfig = konfig
         self.server = server
         self.speicher = speicher
         self.weg_fabrik = weg_fabrik
+        self.buch = buch or Auftragsbuch()
         self.weg = None
         self.intervall = konfig.getfloat("agent", "intervall_s", fallback=4)
         self.sammeln_s = konfig.getfloat("agent", "sammeln_s", fallback=0)
@@ -205,6 +266,9 @@ class Agent:
                 log.info("Drucker: «%s» über %s", self.weg.drucker, self.weg.name)
             except KeinDrucker as e:
                 log.debug("%s", e)
+            except Exception as e:
+                # z. B. Spooler aus (1722): Koppeln und Heartbeat sollen trotzdem gehen
+                log.warning("Drucker nicht gefunden: %s", spooler_fehler_text(e))
 
     def durchgang(self) -> bool:
         """Ein Durchgang. True, wenn ein Auftrag bearbeitet wurde."""
@@ -250,22 +314,51 @@ class Agent:
                 ende = time.monotonic() + self.sammeln_s
         return weitere
 
+    def schon_bearbeitet(self, auftraege: list) -> list:
+        """
+        Aufträge, die dieser PC schon gedruckt oder begonnen hat, nicht nochmals drucken, sondern
+        das frühere Ergebnis melden. Gibt die übrigen zurück.
+        """
+        offen = []
+        for a in auftraege:
+            stand, meldung = self.buch.stand(a["id"])
+            if stand == Auftragsbuch.GEDRUCKT:
+                log.warning("Auftrag #%s ist auf diesem PC schon gedruckt, wird nicht nochmals gedruckt", a["id"])
+                self.melden(a["id"], "done")
+            elif stand in (Auftragsbuch.BEGONNEN, Auftragsbuch.FEHLER):
+                meldung = meldung or ("Druck wurde schon einmal begonnen und nicht abgeschlossen (Agent oder PC "
+                                      "unterbrochen). Nicht wiederholt: bitte Etiketten prüfen und bei Bedarf neu drucken.")
+                log.warning("Auftrag #%s wurde schon einmal begonnen, wird nicht wiederholt", a["id"])
+                self.melden(a["id"], "failed", meldung)
+            else:
+                offen.append(a)
+        return offen
+
     def drucken(self, auftraege: list) -> None:
+        auftraege = self.schon_bearbeitet(auftraege)
+        if not auftraege:
+            return
         ids = [a["id"] for a in auftraege]
         nummern = ", ".join(f"#{i}" for i in ids)
+        begonnen = False
         try:
-            bilder = []
+            bilder, kennungen = [], []
             for a in auftraege:
                 for e in sorted(a["etiketten"], key=lambda e: e["position"]):
                     bilder.append(Image.open(io.BytesIO(base64.b64decode(e["png_base64"]))).convert("1"))
+                    kennungen.append(f"#{a['id']}/{e['position']} {e.get('kennung', '')}".strip())
             einzeln = any(a.get("schnitt") == "einzeln" for a in auftraege)
             bilder = [
                 rand_korrigieren(b, self.korrektur_alle + (self.korrektur_erstes if i == 0 or einzeln else 0))
                 for i, b in enumerate(bilder)
             ]
-            streifen = {**auftraege[0], "schnitt": "einzeln" if einzeln else "kette"}
+            streifen = {**auftraege[0], "schnitt": "einzeln" if einzeln else "kette", "kennungen": kennungen}
 
             self._setzen("druckt", f"Druckt Auftrag {nummern} ({len(bilder)} Etiketten)")
+            log.info("Auftrag %s: %d Etiketten über %s", nummern, len(bilder), self.weg.name)
+            for i in ids:
+                self.buch.setzen(i, Auftragsbuch.BEGONNEN)
+            begonnen = True
             start = time.monotonic()
             self.weg.drucken(streifen, bilder)
             log.info("Auftrag %s fertig in %.1f s", nummern, time.monotonic() - start)
@@ -280,6 +373,14 @@ class Agent:
             log.exception("Unerwarteter Fehler beim Drucken")
             ergebnis = ("failed", f"{type(e).__name__}: {e}")
 
+        for i in ids:
+            if ergebnis[0] == "done":
+                self.buch.setzen(i, Auftragsbuch.GEDRUCKT)
+            elif ergebnis[0] == "zurueck":
+                self.buch.entfernen(i)  # nichts gedruckt: darf später nochmals
+            elif begonnen:
+                self.buch.setzen(i, Auftragsbuch.FEHLER, ergebnis[1])
+
         if ergebnis[0] == "done":
             self._setzen("bereit", f"Bereit · {self.drucker_name} · zuletzt Auftrag {nummern} gedruckt")
         else:
@@ -287,9 +388,21 @@ class Agent:
         for auftrag_id in ids:
             self.melden(auftrag_id, *ergebnis)
 
+    def abbrechen(self) -> None:
+        """Tray → Druck abbrechen. Blockiert nicht: Der Druckweg bricht beim nächsten Schritt ab."""
+        log.warning("Abbrechen angefordert")
+        if self.weg is not None and hasattr(self.weg, "abbrechen"):
+            try:
+                self.weg.abbrechen()
+            except Exception as e:
+                log.warning("Abbrechen nicht möglich: %s", e)
+
     def melden(self, auftrag_id: int, status: str, meldung=None) -> None:
         try:
             self.server.melden(auftrag_id, status, meldung)
+        except EndgueltigAbgelehnt as e:
+            # z. B. 409: Auftrag schon anders erledigt. Nicht endlos wiederholen.
+            log.warning("Ergebnis «%s» für #%s vom Server abgelehnt (%s), wird nicht wiederholt", status, auftrag_id, e)
         except requests.RequestException as e:
             log.warning("Ergebnis für #%s nicht gemeldet (%s), versuche es später nochmals", auftrag_id, e)
             self.offene_meldungen.append((auftrag_id, status, meldung))
@@ -310,17 +423,31 @@ def weg_fabrik(konfig):
     def erzeugen():
         import drucker_suche
 
-        name = konfig.get("drucker", "name").strip() or drucker_suche.finden()
-        if not name:
-            raise KeinDrucker("Kein Brother-P-touch-Drucker in der Windows-Druckerliste.")
-        if name not in [n for n, _ in drucker_suche.alle()]:
-            raise KeinDrucker(f"Drucker «{name}» ist nicht installiert.")
-        konfig.set("drucker", "name", name)
-
         weg = konfig.get("drucker", "druckweg").strip().lower()
+        name = konfig.get("drucker", "name").strip()
+        try:
+            installiert = drucker_suche.alle()
+        except Exception as e:
+            # Spooler aus: Raster geht direkt über USB trotzdem, die anderen Wege nicht
+            if weg != "raster":
+                raise KeinDrucker(spooler_fehler_text(e)) from e
+            log.warning("Druckerliste nicht lesbar (%s), drucke direkt über USB", spooler_fehler_text(e))
+            installiert = None
+
+        if installiert is not None:
+            name = name or drucker_suche.waehlen(installiert)
+            if weg != "raster":
+                if not name:
+                    raise KeinDrucker("Kein Brother-P-touch-Drucker in der Windows-Druckerliste.")
+                if name not in [n for n, _ in installiert]:
+                    raise KeinDrucker(f"Drucker «{name}» ist nicht installiert.")
+        if name:
+            konfig.set("drucker", "name", name)
+
         if weg == "raster":
+            # Direkt über USB: braucht weder Spooler noch Treiber-Einstellungen (Name nur für die Anzeige)
             from druckweg_raster import RasterDruckweg
-            return RasterDruckweg(konfig)
+            return RasterDruckweg(konfig, name or None)
         if weg == "bpac":
             try:
                 from druckweg_bpac import BpacDruckweg
@@ -429,7 +556,9 @@ def selbsttest(pfad: str) -> None:
     import druckweg_gdi  # noqa: F401
     import druckweg_raster  # noqa: F401
     import tray  # noqa: F401
+    import usb_drucker
 
+    usb_drucker.geraete()  # SetupAPI-Aufrufe laufen
     drucker = drucker_suche.alle()
     Path(pfad).write_text(f"ok {VERSION}, {len(drucker)} Drucker\n", encoding="utf-8")
 
@@ -439,8 +568,11 @@ def diagnose(konfig) -> None:
 
     zeilen = [f"Druck-Agent {VERSION}, Python {sys.version.split()[0]} ({ctypes.sizeof(ctypes.c_void_p) * 8}-bit)",
               f"Datenordner: {konfig_modul.DATEN}", f"Server: {konfig.get('server', 'url')}", "", "Installierte Drucker:"]
-    for name, treiber in drucker_suche.alle():
-        zeilen.append(f"  {'*' if drucker_suche.ist_ptouch(name, treiber) else ' '} {name} (Treiber {treiber})")
+    try:
+        for name, treiber in drucker_suche.alle():
+            zeilen.append(f"  {'*' if drucker_suche.ist_ptouch(name, treiber) else ' '} {name} (Treiber {treiber})")
+    except Exception as e:
+        zeilen.append(f"  nicht lesbar: {spooler_fehler_text(e)}")
     try:
         weg = weg_fabrik(konfig)()
         zeilen += ["", f"Druckweg: {weg.name}, Drucker «{weg.drucker}»", *weg.diagnose()]
@@ -501,7 +633,8 @@ def main() -> None:
 
     name = konfig.get("agent", "name").strip() or socket.gethostname()
     server = Server(konfig.get("server", "url"), name, konfig.getfloat("server", "timeout_s"))
-    agent = Agent(konfig, server, TokenSpeicher(konfig_modul.DATEN / "token.dat"), weg_fabrik(konfig))
+    agent = Agent(konfig, server, TokenSpeicher(konfig_modul.DATEN / "token.dat"), weg_fabrik(konfig),
+                  Auftragsbuch(konfig_modul.DATEN / "auftraege.json"))
 
     import drucker_suche
     finden = lambda: konfig.get("drucker", "name").strip() or drucker_suche.finden()  # noqa: E731

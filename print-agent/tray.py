@@ -50,7 +50,8 @@ class Tray:
         return pystray.Menu(
             M(lambda _: self.agent.zustand_text, None, enabled=False),
             pystray.Menu.SEPARATOR,
-            M("Teststreifen drucken", self._teststreifen, enabled=lambda _: self.agent.zustand in ("bereit", "druckt")),
+            M("Druck abbrechen", self._abbrechen, enabled=lambda _: self.agent.zustand == "druckt"),
+            M("Teststreifen drucken", self._teststreifen, enabled=lambda _: self.agent.zustand == "bereit"),
             M("Druckeinstellungen öffnen", lambda: self.druckeinstellungen_oeffnen()),
             M("Log öffnen", lambda: os.startfile(self.logdatei)),
             M("Einstellungen öffnen", lambda: os.startfile(self.einstellungen)),
@@ -77,6 +78,11 @@ class Tray:
             except Exception as e:
                 self.melden(f"Teststreifen nicht möglich: {e}", "Druck-Agent – Fehler")
         threading.Thread(target=los, daemon=True).start()
+
+    def _abbrechen(self):
+        # Setzt nur ein Signal; der Agent bricht beim nächsten Etikett ab und setzt den Drucker zurück
+        self.agent.abbrechen()
+        self.melden("Druck wird abgebrochen. Ein Etikett, das der Drucker schon hat, wird noch fertig gedruckt.")
 
     def _neu_koppeln(self):
         self.agent.neu_koppeln()

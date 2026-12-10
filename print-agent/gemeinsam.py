@@ -24,6 +24,24 @@ class Druckerstatus:
     text: str  # für Log und Web-App, z. B. «bereit, 24 mm»
 
 
+# Windows-Fehler beim Zugriff auf die Druckwarteschlange
+SPOOLER_AUS = {1722, 1726, 1706, 1753, 1775}  # RPC-Server nicht verfügbar u. ä.: Spooler läuft nicht
+DRUCKER_FEHLT = {1801}  # ungültiger Druckername
+
+
+def spooler_fehler_text(e: Exception, drucker: str = "") -> str:
+    """Windows-Fehler (pywintypes.error, OSError) → verständliche Meldung."""
+    code = getattr(e, "winerror", None)
+    if code is None and getattr(e, "args", None) and isinstance(e.args[0], int):
+        code = e.args[0]
+    if code in SPOOLER_AUS:
+        return "Druckwarteschlange läuft nicht (Windows-Dienst «Druckwarteschlange» neu starten)"
+    if code in DRUCKER_FEHLT:
+        return f"Drucker «{drucker}» ist nicht installiert" if drucker else "Drucker ist nicht installiert"
+    text = getattr(e, "strerror", None) or str(e)
+    return f"Drucker «{drucker}» nicht erreichbar: {text} (Fehler {code})" if drucker else f"{text} (Fehler {code})"
+
+
 def mm_zu_px(mm: float) -> int:
     return round(mm * DPI / 25.4)
 

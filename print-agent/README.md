@@ -17,22 +17,24 @@ Einstellungen → Bluetooth & Geräte → Drucker & Scanner. Python oder andere 
      nicht signiert ist: **Weitere Informationen → Trotzdem ausführen**.
    - Es erscheint ein kurzer Hinweis zum Zulassen. **Im Brother-Treiber ist nichts einzustellen:**
      Halbschnitt zwischen den Etiketten und Vollschnitt am Ende steuert der Agent selbst (er schickt
-     die Etiketten als Brother-Rasterbefehle direkt an den Drucker, am Treiber vorbei). Für den
-     P-touch Editor kannst du im Treiber einstellen, was du willst; empfohlen: Vollschnitt an,
-     Fortlaufender Druck an, Halbton «Binär».
+     die Etiketten als Brother-Rasterbefehle direkt über USB an den Drucker, am Treiber und an der
+     Windows-Druckwarteschlange vorbei). Für den P-touch Editor kannst du im Treiber einstellen, was
+     du willst; empfohlen: Vollschnitt an, Fortlaufender Druck an, Halbton «Binär».
    - Unten rechts in der Taskleiste erscheint das Etiketten-Symbol (orange: wartet auf Zulassung).
 3. **Zulassen:** Im Inventar (als Admin) **Druckliste** öffnen. Oben steht «Neuer Drucker –
    zulassen?» mit PC-Name, Drucker und IP-Adresse → **Zulassen**. Nach ein paar Sekunden wird das
    Symbol grün.
-4. **Band wählen:** Der Windows-Treiber meldet das eingelegte Band nicht. Auf der Druckliste bei
-   «Eingelegtes Band» 12, 18 oder 24 mm wählen und **nach jedem Bandwechsel anpassen**. Ohne
-   Bandwahl druckt der Agent nichts. So landet kein 24-mm-Auftrag auf 12-mm-Band.
+4. **Band:** Der Drucker meldet das eingelegte Band selbst (über USB), der Agent holt nur Aufträge
+   für dieses Band. Nur bei `druckweg = gdi` muss es im Inventar auf der Druckliste bei
+   «Eingelegtes Band» gewählt werden.
 5. **Teststreifen:** Rechtsklick auf das Symbol → **Teststreifen drucken** (oder im Inventar unter
-   Druckliste → «Teststreifen zum Einstellen»). Prüfen:
-   - Halbschnitte zwischen den Etiketten, Vollschnitt am Ende.
+   Druckliste → «Teststreifen zum Einstellen»). Er wird genau einmal gedruckt, auch bei einem
+   Fehler nie automatisch wiederholt. Prüfen:
+   - Halbschnitte zwischen den Etiketten, Vollschnitt am Ende (Etiketten noch nicht ablösen).
+     Im Log steht pro Etikett, welcher Schnitt gesendet wurde.
    - QR-Codes «RZ 0», «RZ 1», «RZ 2» mit dem Handy scannen (Inventar → QR-Code). Die kleinste
      Ruhezone, die sicher geht, Claude melden; sie kommt als `ETIKETT_RUHEZONE_12` auf den Server.
-   - «Nur QR» mittig? Sonst Rand-Korrektur (siehe Einstellungen).
+   - «Nur QR» mittig? Sonst `[raster] ausgleich_vorne_mm` (siehe Einstellungen).
 
 Das ist alles. Der Agent startet ab jetzt bei jeder Anmeldung von selbst, ohne Fenster.
 
@@ -60,8 +62,13 @@ Das ist alles. Der Agent startet ab jetzt bei jeder Anmeldung von selbst, ohne F
 | rot | Fehler: Server nicht erreichbar, Drucker aus/offline, kein Drucker gefunden, Druckfehler |
 | grau | startet |
 
-Menü (Rechtsklick): Status · **Teststreifen drucken** · **Druckeinstellungen öffnen**
-(nur für den Rückfall über den Treiber) · **Log öffnen** · **Einstellungen öffnen** · **Neu koppeln** · **Beenden**.
+Menü (Rechtsklick): Status · **Druck abbrechen** (nur während des Drucks) · **Teststreifen drucken** ·
+**Druckeinstellungen öffnen** (nur für `druckweg = gdi`) · **Log öffnen** · **Einstellungen öffnen** ·
+**Neu koppeln** · **Beenden**.
+
+**Druck abbrechen** sendet keine weiteren Etiketten, setzt den Drucker zurück und meldet den Auftrag
+als fehlgeschlagen (er wird nicht wiederholt). Ein Etikett, das der Drucker schon im Speicher hat,
+druckt er noch fertig. Ganz sofort stoppt nur der Ein/Aus-Knopf am Drucker.
 
 ## Aktualisieren und entfernen
 
@@ -83,9 +90,11 @@ Optionen, auskommentiert. Nach einer Änderung: Tray → Beenden, exe wieder sta
 - `[server] url`: andere Server-Adresse.
 - `[drucker] name`: bestimmter Drucker, wenn mehrere P-touch installiert sind.
 - `[drucker] bandbreite = 24`: Band fest, statt in der Web-App gewählt.
-- `[drucker] rand_korrektur_erstes_mm`, `rand_korrektur_mm`: «Nur QR» mittig rücken. Beim
-  Teststreifen Abstand linker Schnitt → QR (a) und QR → rechter Schnitt (b) messen,
-  `rand_korrektur_erstes_mm = a − b`.
+- `[raster] ausgleich_vorne_mm`: «Nur QR» mittig rücken. Beim Teststreifen Abstand linker
+  Schnitt → QR (a) und QR → rechter Schnitt (b) messen, `ausgleich_vorne_mm = b − a` (fügt links
+  so viel Weiss ein). Danach nochmals einen Teststreifen.
+- `[drucker] rand_korrektur_erstes_mm`, `rand_korrektur_mm`: alter Ausgleich (positiv hängt hinten
+  Weiss an, negativ nimmt vorne Weiss weg). Für «Nur QR» nicht mehr nötig.
 - `[agent] sammeln_s = 5`: Aufträge, die kurz nacheinander kommen, auf einen Streifen.
 - `[agent] autostart = false`: kein Autostart.
 - `[drucker] druckweg`: `raster` (Standard, siehe unten), `gdi` (Windows-Treiber) oder `bpac`.
@@ -95,15 +104,25 @@ Optionen, auskommentiert. Nach einer Änderung: Tray → Beenden, exe wieder sta
 ## Druckwege
 
 - **raster (Standard):** Die exe schickt die Etiketten als Brother-Rasterbefehle (Raster Command
-  Reference PT-P710BT) als RAW-Auftrag über die Windows-Druckwarteschlange an den Drucker. Jede
-  Pixelspalte des Server-PNGs ist eine Rasterzeile, die Länge ist also exakt. Halbschnitt zwischen
-  den Etiketten, Vollschnitt und Auswurf nach dem letzten. Die Treiber-Einstellungen spielen keine
-  Rolle.
-- **gdi (Rückfall):** Nimmt die Warteschlange keine RAW-Daten an, druckt die exe automatisch über
-  den Windows-Treiber und schreibt das ins Log. Dann gelten die Treiber-Einstellungen: kein
-  Halbschnitt (der PT-P710BT-Treiber bietet ihn nicht an), und bei «Fortlaufender Druck» bleibt das
-  letzte Etikett im Drucker, bis das nächste kommt (oder Vorschub-Taste). Für diesen Weg
-  «Fortlaufender Druck» aus.
+  Reference PT-P710BT) **direkt über USB** an den Drucker, an der Windows-Druckwarteschlange vorbei.
+  Jede Pixelspalte des Server-PNGs ist eine Rasterzeile, die Länge ist also exakt. Halbschnitt
+  zwischen den Etiketten, Vollschnitt und Auswurf nach dem letzten. Ablauf pro Auftrag:
+  1. Drucker zurücksetzen und Status abfragen (Band, Deckel, Fehler). Passt etwas nicht, wird nichts
+     gesendet und der Auftrag wartet.
+  2. Etikett für Etikett senden, pro Etikett eine Logzeile mit Länge und Schnitt.
+  3. Warten, bis der Drucker «Druck fertig» meldet. Erst dann meldet der Agent «gedruckt»
+     (die Dauer im Log ist die echte Druckzeit).
+  Die Treiber-Einstellungen spielen keine Rolle. Bis 2.0.1 lief dieser Weg als RAW-Auftrag über die
+  Warteschlange; das liess den Windows-Spooler abstürzen, und Windows druckte den Auftrag nach jedem
+  Neustart nochmals.
+- **gdi:** über den Windows-Treiber (`[drucker] druckweg = gdi`). Dann gelten die
+  Treiber-Einstellungen: kein Halbschnitt (der PT-P710BT-Treiber bietet ihn nicht an), und bei
+  «Fortlaufender Druck» bleibt das letzte Etikett im Drucker, bis das nächste kommt (oder
+  Vorschub-Taste). Für diesen Weg «Fortlaufender Druck» aus und das Band im Inventar wählen.
+
+**Nie doppelt drucken:** Die exe merkt sich in `auftraege.json`, welche Aufträge sie begonnen oder
+gedruckt hat. Gibt der Server einen Auftrag nochmals aus (z. B. weil die Rückmeldung nicht ankam),
+druckt sie ihn nicht ein zweites Mal, sondern meldet das frühere Ergebnis.
 
 ## Fehlerbehebung
 
@@ -118,17 +137,21 @@ Diagnose: `druck-agent.exe --diagnose` schreibt Drucker, Seitengrösse und Serve
 | «Zugriff nur aus dem lokalen Netz» | PC-IP nicht in `PRINT_AGENT_ALLOWED_IPS` auf der VM |
 | «Wartet auf Zulassung» | Im Inventar unter Druckliste zulassen (Admin) |
 | «Abgelehnt» | Im Inventar unter Drucker-PCs verwalten → Zulassen, oder Tray → Neu koppeln |
-| «kein Brother-P-touch-Drucker gefunden» | Treiber installieren / Drucker einschalten; sonst `[drucker] name` setzen |
-| «Drucker: offline» | USB, Strom, Deckel. Aufträge warten und werden danach gedruckt |
-| «Band unbekannt» | Im Inventar unter Druckliste das eingelegte Band wählen |
-| Kein Halbschnitt / letztes Etikett bleibt drin | Log: steht dort «Drucke ab jetzt über den Windows-Treiber», nimmt die Warteschlange keine RAW-Daten an. `--diagnose` an Claude |
+| «Drucker aus oder nicht per USB verbunden» | Drucker einschalten, USB-Kabel prüfen. Aufträge warten und werden danach gedruckt |
+| «Drucker: Deckel offen», «kein Band» usw. | meldet der Drucker selbst. Beheben, Aufträge werden danach gedruckt |
+| «belegt: Windows druckt gerade etwas anderes» | P-touch Editor druckt gerade; der Agent wartet, bis die Warteschlange leer ist |
+| «Druckwarteschlange läuft nicht» | Windows-Dienst «Druckwarteschlange» ist aus. Für den Rastermodus egal, für `gdi` und den P-touch Editor: Dienste → Druckwarteschlange → Starten |
+| «Drucker … ist nicht installiert» | Brother-Treiber installieren; sonst `[drucker] name` setzen |
+| «Drucker hat das Ende nicht gemeldet» | Streifen prüfen. Der Auftrag gilt als fehlgeschlagen und wird nicht wiederholt; bei Bedarf neu drucken |
+| «Band unbekannt» | nur bei `druckweg = gdi`: im Inventar unter Druckliste das eingelegte Band wählen |
 | Druck steht auf dem Kopf oder ist gespiegelt | `[raster] drehen = true` bzw. `spiegeln = true` |
 | Drucker blinkt rot nach dem Druck | Falsches Band eingelegt (der Drucker prüft die Bandbreite) → im Inventar das richtige Band wählen, Drucker aus/ein |
 | Virenscanner meldet die exe | Bekanntes Problem bei PyInstaller-exe; Datei stammt aus dem GitHub-Release dieses Repos |
 
 Ist der PC aus, bleiben Aufträge auf dem Server «wartend» und werden gedruckt, sobald der Agent
 läuft. Hängt ein Auftrag länger als 5 Minuten auf «druckt», geht er zurück in die Warteschlange;
-nach 3 Versuchen gilt er als fehlgeschlagen.
+nach 3 Versuchen gilt er als fehlgeschlagen. Teststreifen gehen nie zurück, sie werden gleich als
+fehlgeschlagen markiert. Kommt die Rückmeldung des Agents doch noch, übernimmt der Server sie.
 
 ## Variante b-PAC (optional)
 
