@@ -158,12 +158,12 @@ class EtikettRendererTest extends TestCase
         $this->assertSame(['I1234'], $e->zeilen);
         $this->assertSame(50, $e->hoehe);
 
-        // 50 px: 21, 23 oder 25 Module → immer 2 px; Ruhezone 2 (Standard) kostet nichts
+        // 50 px: 21, 23 oder 25 Module → immer 2 px; Standard RZ 1 (Teststreifen 10.12.2026)
         foreach ([0, 1, 2] as $rz) {
             $qr = $this->renderer->render(new Etikettinhalt('I145'), 'nur_qr', 9, ['ruhezone' => $rz]);
             $this->assertSame(2, $qr->qr['modul'], "Ruhezone {$rz}");
         }
-        $this->assertSame(2, config('etiketten.baender.9.ruhezone'));
+        $this->assertSame(1, config('etiketten.baender.9.ruhezone'));
     }
 
     public function test_kleinere_ruhezone_gibt_groessere_module(): void
