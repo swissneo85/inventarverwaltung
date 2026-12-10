@@ -516,7 +516,7 @@ def erster_start_hinweis(drucker_finden) -> None:
         "Der Druck-Agent hat sich beim Inventar gemeldet.\n\n"
         "1. Im Inventar unter «Druckliste» den neuen Drucker zulassen (Admin).\n\n"
         "2. Dort das eingelegte Band wählen und über das Tray-Symbol einen Teststreifen drucken.\n\n"
-        "Halbschnitt und Abschneiden steuert der Agent selbst, die Einstellungen im Brother-Treiber "
+        "Schnitt und Auswurf steuert der Agent selbst, die Einstellungen im Brother-Treiber "
         "spielen dafür keine Rolle.\n\n"
         + (f"Gefundener Drucker: {drucker}" if drucker else
            "Achtung: Kein Brother-P-touch-Drucker gefunden. Bitte Drucker anschliessen und Treiber installieren.")

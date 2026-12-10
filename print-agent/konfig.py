@@ -28,7 +28,7 @@ STANDARD = {
     },
     "drucker": {
         "name": "",  # leer = erster Brother-PT-Drucker aus der Windows-Druckerliste
-        "druckweg": "raster",  # raster = direkt (Halbschnitt), gdi = Windows-Treiber, bpac = b-PAC
+        "druckweg": "raster",  # raster = direkt über USB, gdi = Windows-Treiber, bpac = b-PAC
         "bandbreite": "auto",  # auto = vom Drucker bzw. in der Web-App eingestellt; sonst 12, 18, 24
         "rand_korrektur_erstes_mm": "0",
         "rand_korrektur_mm": "0",
@@ -75,7 +75,7 @@ VORLAGE = """\
 [drucker]
 ; Name wie unter «Drucker & Scanner» (Standard: erster Brother-PT-Drucker)
 ; name = Brother PT-P710BT
-; raster = Rasterbefehle direkt über USB an den Drucker (Standard: Halbschnitt, Vollschnitt am Ende,
+; raster = Rasterbefehle direkt über USB an den Drucker (Standard: Schnitt nach jedem Etikett, Auswurf am Ende,
 ;          Band erkennt der Drucker selbst)
 ; gdi = Windows-Treiber (ohne Halbschnitt), bpac = Brother b-PAC SDK (braucht .lbx-Vorlagen)
 ; druckweg = raster

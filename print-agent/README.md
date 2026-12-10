@@ -16,7 +16,7 @@ Einstellungen → Bluetooth & Geräte → Drucker & Scanner. Python oder andere 
    - Windows warnt beim ersten Mal («Der Computer wurde durch Windows geschützt»), weil die exe
      nicht signiert ist: **Weitere Informationen → Trotzdem ausführen**.
    - Es erscheint ein kurzer Hinweis zum Zulassen. **Im Brother-Treiber ist nichts einzustellen:**
-     Halbschnitt zwischen den Etiketten und Vollschnitt am Ende steuert der Agent selbst (er schickt
+     Schnitt nach jedem Etikett und Auswurf am Ende steuert der Agent selbst (er schickt
      die Etiketten als Brother-Rasterbefehle direkt über USB an den Drucker, am Treiber und an der
      Windows-Druckwarteschlange vorbei). Für den P-touch Editor kannst du im Treiber einstellen, was
      du willst; empfohlen: Vollschnitt an, Fortlaufender Druck an, Halbton «Binär».
@@ -30,8 +30,9 @@ Einstellungen → Bluetooth & Geräte → Drucker & Scanner. Python oder andere 
 5. **Teststreifen:** Rechtsklick auf das Symbol → **Teststreifen drucken** (oder im Inventar unter
    Druckliste → «Teststreifen zum Einstellen»). Er wird genau einmal gedruckt, auch bei einem
    Fehler nie automatisch wiederholt. Prüfen:
-   - Halbschnitte zwischen den Etiketten, Vollschnitt am Ende (Etiketten noch nicht ablösen).
-     Im Log steht pro Etikett, welcher Schnitt gesendet wurde.
+   - Jedes Etikett einzeln abgeschnitten, am Ende kein leeres Stück. Der PT-P710BT schneidet
+     zwischen den Etiketten ganz durch, obwohl der Agent einen Halbschnitt anfordert (er hat
+     offenbar keine Halbschnitt-Klinge). Im Log steht pro Etikett, welcher Schnitt gesendet wurde.
    - QR-Codes «RZ 0», «RZ 1», «RZ 2» mit dem Handy scannen (Inventar → QR-Code). Die kleinste
      Ruhezone, die sicher geht, Claude melden; sie kommt als `ETIKETT_RUHEZONE_12` auf den Server.
    - «Nur QR» mittig? Kurze Etiketten verlängert der Agent auf 26 mm, Weiss gleich verteilt.
@@ -108,8 +109,9 @@ Optionen, auskommentiert. Nach einer Änderung: Tray → Beenden, exe wieder sta
 
 - **raster (Standard):** Die exe schickt die Etiketten als Brother-Rasterbefehle (Raster Command
   Reference PT-P710BT) **direkt über USB** an den Drucker, an der Windows-Druckwarteschlange vorbei.
-  Jede Pixelspalte des Server-PNGs ist eine Rasterzeile, die Länge ist also exakt. Halbschnitt
-  zwischen den Etiketten, Vollschnitt und Auswurf nach dem letzten. Ablauf pro Auftrag:
+  Jede Pixelspalte des Server-PNGs ist eine Rasterzeile, die Länge ist also exakt. Schnitt nach
+  jedem Etikett (Halbschnitt angefordert, der PT-P710BT schneidet ganz durch), Auswurf nach dem
+  letzten. Ablauf pro Auftrag:
   1. Drucker zurücksetzen und Status abfragen (Band, Deckel, Fehler). Passt etwas nicht, wird nichts
      gesendet und der Auftrag wartet.
   2. Etikett für Etikett senden, pro Etikett eine Logzeile mit Länge und Schnitt.

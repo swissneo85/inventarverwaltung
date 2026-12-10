@@ -459,7 +459,7 @@ class RasterTest(unittest.TestCase):
         self.assertTrue(t[0].endswith(b"\x0c"))
         self.assertTrue(t[1].endswith(b"\x1a"))
         self.assertEqual(KOPF + t[0] + t[1], befehle([self.bild(), self.bild()], 18, "kette"))
-        self.assertEqual("Halbschnitt (0C)", schnitt_text(False, 0x0C))
+        self.assertEqual("Schnitt (0C, Halbschnitt angefordert)", schnitt_text(False, 0x0C))
         self.assertEqual("Vollschnitt + Auswurf (1A)", schnitt_text(True, 0x0C))
 
 

@@ -89,10 +89,13 @@ def rasterzeilen(bild, band: int, drehen: bool = False, spiegeln: bool = False) 
 
 
 def schnitt_text(letztes: bool, k: int) -> str:
-    """Was der Drucker nach dem Etikett schneidet, für das Log."""
+    """
+    Was der Agent nach dem Etikett anfordert, für das Log. Der PT-P710BT übergeht das
+    Halbschnitt-Bit und schneidet ganz durch (Teststreifen #5, 10.12.2026: alle Etiketten einzeln).
+    """
     if letztes:
         return "Vollschnitt + Auswurf (1A)" if k & K_KEIN_KETTENDRUCK else "Vollschnitt, bleibt im Drucker (1A, Kettendruck)"
-    return "Halbschnitt (0C)" if k & K_HALBSCHNITT else "Vollschnitt (0C)"
+    return "Schnitt (0C, Halbschnitt angefordert)" if k & K_HALBSCHNITT else "Vollschnitt (0C)"
 
 
 def polster(breite_px: int, rand_punkte: int, vorne_punkte: int = 0, mindest_punkte: int = 0) -> tuple:
